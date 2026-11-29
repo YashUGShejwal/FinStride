@@ -20,8 +20,8 @@
  * by hand (CsvImportDrawer step B) and re-run extraction via applyMapping().
  */
 
-import Papa from "papaparse";
 import type { TxType } from "@/lib/store";
+import { csvTextToGrid } from "./grid";
 
 // ─── Result shapes ───────────────────────────────────────────────────────────
 export type StatementDirection = "debit" | "credit";
@@ -536,12 +536,16 @@ function guessHeaderRow(grid: string[][]): number {
  * failure mode is a typed result the drawer can render.
  */
 export function parseStatementCsv(csvText: string): ParseResult {
-  const parsed = Papa.parse<string[]>(csvText, { skipEmptyLines: "greedy" });
-  // Papaparse reports recoverable structural issues (ragged rows etc.) as
-  // errors while still returning data — only a fully empty grid is fatal.
-  const grid = (parsed.data ?? []).filter((r): r is string[] => Array.isArray(r));
+  return parseStatementGrid(csvTextToGrid(csvText));
+}
+
+/**
+ * Same pipeline as parseStatementCsv, starting from an already-split grid
+ * (a CSV via csvTextToGrid, or one sheet of an .xlsx workbook).
+ */
+export function parseStatementGrid(grid: string[][]): ParseResult {
   if (grid.length === 0) {
-    return { status: "error", reason: "The file is empty or isn't a readable CSV." };
+    return { status: "error", reason: "The file is empty or has no readable rows." };
   }
 
   // Scan past preamble/metadata lines for header candidates. ALL candidates
