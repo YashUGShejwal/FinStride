@@ -15,8 +15,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  CheckSquare, Columns3, ExternalLink, FileSpreadsheet, Loader2, Search, Square, TriangleAlert,
-  UploadCloud,
+  ArrowRight, CheckSquare, Columns3, FileSpreadsheet, Loader2, Search, Square, TriangleAlert,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useStore, type PaymentMode, type Transaction, type TxType } from "@/lib/store";
@@ -36,6 +35,10 @@ import {
 } from "@/lib/importers/readImportFile";
 import { inr, fmtDate } from "@/lib/format";
 import { Sensitive } from "@/components/Sensitive";
+import { ImportDropZone } from "@/components/import/ImportDropZone";
+import { HelperLinks } from "@/components/import/HelperLinkPill";
+import { PrivacyBadge } from "@/components/import/PrivacyBadge";
+import { SandboxImportNotice } from "@/components/import/SandboxImportNotice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -103,29 +106,24 @@ const STATEMENT_HELPER_LINKS = [
   { label: "Kotak NetBanking", url: "https://netbanking.kotak.com/" },
 ];
 
-function HelperLinkPill({ label, url }: { label: string; url: string }) {
-  return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noreferrer"
-      className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1.5 rounded-full border border-glass-border bg-white/[0.03] text-muted-foreground hover:text-foreground hover:border-primary/40 transition-colors"
-    >
-      {label} <ExternalLink className="size-3" />
-    </a>
-  );
-}
-
 export function CsvImportDrawer({
   open,
   onOpenChange,
+  initialFile = null,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /**
+   * A file already chosen elsewhere (ImportHub's auto-detection hand-off).
+   * It's attached on open — not parsed — so the user still confirms the
+   * target account (duplicate detection depends on it) with one click
+   * instead of picking the file a second time.
+   */
+  initialFile?: File | null;
 }) {
   const {
     transactions, addTransactions, accountModes, accountLabel,
-    incomeCategories, expenseCategories,
+    incomeCategories, expenseCategories, isSandboxMode,
   } = useStore();
 
   const [step, setStep] = useState<Step>("drop");
@@ -148,9 +146,17 @@ export function CsvImportDrawer({
   const [noHeader, setNoHeader] = useState(false);
   const [q, setQ] = useState("");
   const [dupFilter, setDupFilter] = useState<DupFilter>("all");
-  const [dragging, setDragging] = useState(false);
   const [importing, setImporting] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  /** A handed-off file waiting on the drop step for the user's Continue (see `initialFile`). */
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  /** The last `initialFile` attached — so the same File object is never re-attached after a reset (or a StrictMode double effect). */
+  const attachedInitialFileRef = useRef<File | null>(null);
+
+  useEffect(() => {
+    if (!open || !initialFile || attachedInitialFileRef.current === initialFile) return;
+    attachedInitialFileRef.current = initialFile;
+    setPendingFile(initialFile);
+  }, [open, initialFile]);
 
   // The initializer above runs once at page mount, BEFORE the store finishes
   // hydrating — deleted accounts are still present then. Re-point once the
@@ -185,8 +191,8 @@ export function CsvImportDrawer({
     setNoHeader(false);
     setQ("");
     setDupFilter("all");
-    setDragging(false);
     setImporting(false);
+    setPendingFile(null);
   };
 
   // Membership set for POST-staging duplicate rechecks (direction flips).
@@ -242,6 +248,10 @@ export function CsvImportDrawer({
   // ── File intake ────────────────────────────────────────────────────────────
   const handleFile = async (file: File | undefined | null) => {
     if (!file) return;
+    if (isSandboxMode) {
+      toast.error("Exit the demo sandbox to import real data");
+      return;
+    }
     const kind = classifyImportFile(file);
     if (kind !== "csv" && kind !== "xlsx") {
       toast.error(kind === "xls" ? LEGACY_XLS_REASON : "That doesn't look like a CSV or Excel (.xlsx) file");
@@ -398,6 +408,10 @@ export function CsvImportDrawer({
       toast.error("Pick a target account first");
       return;
     }
+    if (isSandboxMode) {
+      toast.error("Exit the demo sandbox to import real data");
+      return;
+    }
     setImporting(true);
     // Yield one frame so the spinner paints before the (synchronous) batch
     // state update lands.
@@ -447,9 +461,7 @@ export function CsvImportDrawer({
             {/* Scoped to what's true: PARSING is fully local — the file never
                 uploads anywhere. Rows the user imports sync like any manual
                 entry, so "zero data sent to servers" would be a false promise. */}
-            <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full border border-[oklch(0.72_0.18_155_/_0.35)] text-[oklch(0.78_0.16_155)]">
-              🛡️ Parsed 100% on-device — your file never leaves this browser
-            </span>
+            <PrivacyBadge size="sm">Parsed 100% on-device — your file never leaves this browser</PrivacyBadge>
           </DialogDescription>
         </DialogHeader>
 
@@ -480,54 +492,33 @@ export function CsvImportDrawer({
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragging(true);
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragging(false);
-                void handleFile(e.dataTransfer.files?.[0]);
-              }}
-              className={`w-full rounded-2xl border-2 border-dashed p-10 flex flex-col items-center gap-3 transition-all ${
-                dragging
-                  ? "border-primary bg-primary/10 shadow-[0_0_40px_-8px_oklch(0.72_0.18_155)] animate-pulse"
-                  : "border-glass-border hover:border-primary/40 hover:bg-white/[0.03]"
-              }`}
-            >
-              <UploadCloud className={`size-10 ${dragging ? "text-primary" : "text-muted-foreground"}`} />
-              <div className="text-center">
-                <p className="text-sm font-medium">
-                  {dragging ? "Drop it here" : "Drag & drop your statement (CSV or .xlsx)"}
-                </p>
-                <p className="text-xs text-muted-foreground mt-1">
-                  or click to browse · HDFC, ICICI, SBI, Axis & most Indian bank/card exports
-                </p>
-              </div>
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
+            {isSandboxMode && <SandboxImportNotice />}
+
+            <ImportDropZone
               accept={SPREADSHEET_ACCEPT}
-              className="hidden"
-              onChange={(e) => {
-                void handleFile(e.target.files?.[0]);
-                e.target.value = ""; // allow re-picking the same file
-              }}
+              onFile={(f) => void handleFile(f)}
+              title="Drag & drop your statement (CSV or .xlsx)"
+              hint="or click to browse · HDFC, ICICI, SBI, Axis & most Indian bank/card exports"
+              readyFile={pendingFile}
+              readyHint="Ready — confirm the account above, then continue (or drop a different file)"
+              disabled={isSandboxMode}
+              size="lg"
             />
 
-            <div className="space-y-1.5">
-              <p className="text-[11px] text-muted-foreground">Get your bank statement from:</p>
-              <div className="flex flex-wrap gap-1.5">
-                {STATEMENT_HELPER_LINKS.map((l) => (
-                  <HelperLinkPill key={l.url} {...l} />
-                ))}
+            {pendingFile && (
+              <div className="flex justify-end">
+                <Button
+                  type="button"
+                  onClick={() => void handleFile(pendingFile)}
+                  disabled={!accountId || isSandboxMode}
+                  className="gradient-primary text-primary-foreground border-0 gap-2"
+                >
+                  Continue <ArrowRight className="size-4" />
+                </Button>
               </div>
-            </div>
+            )}
+
+            <HelperLinks heading="Get your bank statement from:" links={STATEMENT_HELPER_LINKS} />
           </div>
         )}
 
@@ -856,7 +847,7 @@ export function CsvImportDrawer({
               <Button
                 type="button"
                 onClick={() => void runImport()}
-                disabled={importing || selectedRows.length === 0}
+                disabled={importing || isSandboxMode || selectedRows.length === 0}
                 className="gradient-primary text-primary-foreground border-0 gap-2 glow"
               >
                 {importing ? (

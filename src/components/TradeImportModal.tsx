@@ -55,9 +55,9 @@
  * no dynamic import needed, unlike EcasImportDialog's pdf.js dependency.
  */
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  CheckSquare, ExternalLink, FileSpreadsheet, Loader2, Search, Square, TriangleAlert, UploadCloud,
+  ArrowRight, CheckSquare, FileSpreadsheet, Loader2, Search, Square, TriangleAlert,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useStore, type BrokerPartition, type PartitionId, type Trade } from "@/lib/store";
@@ -77,6 +77,10 @@ import {
 } from "@/lib/importers/readImportFile";
 import { inr, fmtDate } from "@/lib/format";
 import { Sensitive } from "@/components/Sensitive";
+import { ImportDropZone } from "@/components/import/ImportDropZone";
+import { HelperLinks } from "@/components/import/HelperLinkPill";
+import { PrivacyBadge } from "@/components/import/PrivacyBadge";
+import { SandboxImportNotice } from "@/components/import/SandboxImportNotice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -179,19 +183,6 @@ const TRADEBOOK_HELPER_LINKS = [
   { label: "Dhan Tradebook", url: "https://login.dhan.co/" },
 ];
 
-function HelperLinkPill({ label, url }: { label: string; url: string }) {
-  return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noreferrer"
-      className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1.5 rounded-full border border-glass-border bg-white/[0.03] text-muted-foreground hover:text-foreground hover:border-primary/40 transition-colors"
-    >
-      {label} <ExternalLink className="size-3" />
-    </a>
-  );
-}
-
 const EMERALD = "text-[oklch(0.78_0.16_155)]";
 const ROSE = "text-[oklch(0.78_0.18_25)]";
 const AMBER = "text-[oklch(0.82_0.13_80)]";
@@ -215,11 +206,21 @@ const executionFingerprint = (r: ParsedTradeRow, partition: string): string =>
 export function TradeImportModal({
   open,
   onOpenChange,
+  initialFile = null,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /**
+   * A file already chosen elsewhere (ImportHub's auto-detection hand-off).
+   * It's attached on open — not parsed — so the user still confirms the
+   * target partition (dedup + reconciliation depend on it) with one click
+   * instead of picking the file a second time.
+   */
+  initialFile?: File | null;
 }) {
-  const { trades, addTrades, closeTrade, brokerPartitions, blueprintSettings, enableFnoTracking } = useStore();
+  const {
+    trades, addTrades, closeTrade, brokerPartitions, blueprintSettings, enableFnoTracking, isSandboxMode,
+  } = useStore();
 
   // Shared by the useState initializer AND resetAll — without a single
   // source of truth, resetAll drifting out of sync with the initializer is
@@ -233,7 +234,8 @@ export function TradeImportModal({
   /** Workbook sheet the rows came from (an .xlsx import), shown beside the file name. */
   const [sheetName, setSheetName] = useState<string | null>(null);
   const [partition, setPartition] = useState<PartitionId>(defaultPartition);
-  const [dragging, setDragging] = useState(false);
+  /** A handed-off file waiting on the drop step for the user's Continue (see `initialFile`). */
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [staged, setStaged] = useState<StagedTradeRow[]>([]);
   const [skippedRows, setSkippedRows] = useState(0);
   const [fnoSkipped, setFnoSkipped] = useState(0);
@@ -247,19 +249,26 @@ export function TradeImportModal({
   const [mapPrice, setMapPrice] = useState("");
   const [q, setQ] = useState("");
   const [importing, setImporting] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  /** The last `initialFile` attached — so the same File object is never re-attached after a reset (or a StrictMode double effect). */
+  const attachedInitialFileRef = useRef<File | null>(null);
+
+  useEffect(() => {
+    if (!open || !initialFile || attachedInitialFileRef.current === initialFile) return;
+    attachedInitialFileRef.current = initialFile;
+    setPendingFile(initialFile);
+  }, [open, initialFile]);
 
   const resetAll = () => {
     setStep("drop");
     setFileName("");
     setSheetName(null);
+    setPendingFile(null);
     // Re-derive rather than leave whatever the user picked for the PREVIOUS
     // import — this modal is never unmounted between opens (only `open`
     // toggles), so without this an unrelated later import would silently
     // default to whatever partition was last selected instead of the user's
     // configured risk-cap partition.
     setPartition(defaultPartition());
-    setDragging(false);
     setStaged([]);
     setSkippedRows(0);
     setFnoSkipped(0);
@@ -528,6 +537,10 @@ export function TradeImportModal({
   // ── File intake ────────────────────────────────────────────────────────────
   const handleFile = async (file: File | undefined | null) => {
     if (!file) return;
+    if (isSandboxMode) {
+      toast.error("Exit the demo sandbox to import real data");
+      return;
+    }
     const kind = classifyImportFile(file);
     if (kind !== "csv" && kind !== "xlsx") {
       toast.error(kind === "xls" ? LEGACY_XLS_REASON : "That doesn't look like a CSV or Excel (.xlsx) file");
@@ -649,6 +662,10 @@ export function TradeImportModal({
   );
 
   const handleCommit = async () => {
+    if (isSandboxMode) {
+      toast.error("Exit the demo sandbox to import real data");
+      return;
+    }
     if (selectedRoundTrips.length === 0 && selectedBuys.length === 0 && selectedCloses.length === 0) {
       toast.error("Select at least one row to import");
       return;
@@ -815,58 +832,36 @@ export function TradeImportModal({
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragging(true);
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragging(false);
-                void handleFile(e.dataTransfer.files?.[0]);
-              }}
-              className={`w-full rounded-2xl border-2 border-dashed p-8 flex flex-col items-center gap-3 transition-all ${
-                dragging
-                  ? "border-primary bg-primary/10 shadow-[0_0_40px_-8px_oklch(0.72_0.18_155)] animate-pulse"
-                  : "border-glass-border hover:border-primary/40 hover:bg-white/[0.03]"
-              }`}
-            >
-              <UploadCloud className={`size-9 ${dragging ? "text-primary" : "text-muted-foreground"}`} />
-              <div className="text-center">
-                <p className="text-sm font-medium">
-                  {dragging ? "Drop it here" : "Drag & drop your tradebook (CSV or .xlsx)"}
-                </p>
-                <p className="text-xs text-muted-foreground mt-1">
-                  or click to browse — from Zerodha, Groww, Dhan, or another broker export
-                </p>
-              </div>
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
+            {isSandboxMode && <SandboxImportNotice />}
+
+            <ImportDropZone
               accept={SPREADSHEET_ACCEPT}
-              className="hidden"
-              onChange={(e) => {
-                void handleFile(e.target.files?.[0]);
-                e.target.value = "";
-              }}
+              onFile={(f) => void handleFile(f)}
+              title="Drag & drop your tradebook (CSV or .xlsx)"
+              hint="or click to browse — from Zerodha, Groww, Dhan, or another broker export"
+              readyFile={pendingFile}
+              readyHint="Ready — confirm the partition above, then continue (or drop a different file)"
+              disabled={isSandboxMode}
             />
 
-            <div className="space-y-1.5">
-              <p className="text-[11px] text-muted-foreground">Get your tradebook from:</p>
-              <div className="flex flex-wrap gap-1.5">
-                {TRADEBOOK_HELPER_LINKS.map((l) => (
-                  <HelperLinkPill key={l.url} {...l} />
-                ))}
+            {pendingFile && (
+              <div className="flex justify-end">
+                <Button
+                  type="button"
+                  onClick={() => void handleFile(pendingFile)}
+                  disabled={!partition || isSandboxMode}
+                  className="gradient-primary text-primary-foreground border-0 gap-2"
+                >
+                  Continue <ArrowRight className="size-4" />
+                </Button>
               </div>
-            </div>
+            )}
 
-            <p className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-full border border-[oklch(0.72_0.18_155_/_0.35)] text-[oklch(0.78_0.16_155)]">
-              🛡️ 100% client-side tradebook parsing — runs entirely in your browser's memory
-            </p>
+            <HelperLinks heading="Get your tradebook from:" links={TRADEBOOK_HELPER_LINKS} />
+
+            <div>
+              <PrivacyBadge>100% client-side tradebook parsing — runs entirely in your browser's memory</PrivacyBadge>
+            </div>
           </div>
         )}
 
@@ -1306,6 +1301,7 @@ export function TradeImportModal({
                   onClick={() => void handleCommit()}
                   disabled={
                     importing ||
+                    isSandboxMode ||
                     (selectedRoundTrips.length === 0 && selectedBuys.length === 0 && selectedCloses.length === 0) ||
                     invalidSelected
                   }

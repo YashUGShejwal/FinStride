@@ -14,16 +14,19 @@
  * only ever loads from this component's own client-side event handler.
  */
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  CheckSquare, ExternalLink, Eye, EyeOff, FileLock2, Loader2, Lock, Square, TriangleAlert,
-  UploadCloud,
+  CheckSquare, Eye, EyeOff, FileLock2, Loader2, Lock, Square, TriangleAlert,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useStore, type BrokerPartition, type PartitionId } from "@/lib/store";
-import type { EcasHolding, EcasHoldingCategory } from "@/lib/parsers/ecasParser";
+import type { EcasHolding, EcasHoldingCategory } from "@/lib/parsers/ecasText";
 import { inr, pinToNoonUTC, todayLocalISO } from "@/lib/format";
 import { Sensitive } from "@/components/Sensitive";
+import { ImportDropZone } from "@/components/import/ImportDropZone";
+import { HelperLinks } from "@/components/import/HelperLinkPill";
+import { PrivacyBadge } from "@/components/import/PrivacyBadge";
+import { SandboxImportNotice } from "@/components/import/SandboxImportNotice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -50,19 +53,6 @@ const ECAS_HELPER_LINKS = [
   { label: "MFCentral", url: "https://www.mfcentral.com/" },
 ];
 
-function HelperLinkPill({ label, url }: { label: string; url: string }) {
-  return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noreferrer"
-      className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1.5 rounded-full border border-glass-border bg-white/[0.03] text-muted-foreground hover:text-foreground hover:border-primary/40 transition-colors"
-    >
-      {label} <ExternalLink className="size-3" />
-    </a>
-  );
-}
-
 /** First brokerPartition matching the holding's category, else the first partition overall. */
 function defaultPartitionFor(category: EcasHoldingCategory, brokerPartitions: BrokerPartition[]): PartitionId {
   return (brokerPartitions.find((p) => p.category === category) ?? brokerPartitions[0])?.id ?? "";
@@ -71,17 +61,23 @@ function defaultPartitionFor(category: EcasHoldingCategory, brokerPartitions: Br
 export function EcasImportDialog({
   open,
   onOpenChange,
+  initialFile = null,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /**
+   * A PDF already chosen elsewhere (ImportHub's auto-detection hand-off) —
+   * attached on open so the user only has to enter the password.
+   */
+  initialFile?: File | null;
 }) {
-  const { brokerPartitions, partitionLabel, portfolioSnapshots, addPortfolioSnapshots } = useStore();
+  const { brokerPartitions, partitionLabel, portfolioSnapshots, addPortfolioSnapshots, isSandboxMode } =
+    useStore();
 
   const [step, setStep] = useState<Step>("upload");
   const [file, setFile] = useState<File | null>(null);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [dragging, setDragging] = useState(false);
   const [parsing, setParsing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [rawPreview, setRawPreview] = useState("");
@@ -90,14 +86,14 @@ export function EcasImportDialog({
   const [statementDate, setStatementDate] = useState(todayLocalISO());
   const [staged, setStaged] = useState<StagedHolding[]>([]);
   const [committing, setCommitting] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  /** The last `initialFile` attached — so the same File object is never re-attached after a reset (or a StrictMode double effect). */
+  const attachedInitialFileRef = useRef<File | null>(null);
 
   const resetAll = () => {
     setStep("upload");
     setFile(null);
     setPassword("");
     setShowPassword(false);
-    setDragging(false);
     setParsing(false);
     setErrorMsg(null);
     setRawPreview("");
@@ -117,9 +113,19 @@ export function EcasImportDialog({
     setErrorMsg(null);
   };
 
+  useEffect(() => {
+    if (!open || !initialFile || attachedInitialFileRef.current === initialFile) return;
+    attachedInitialFileRef.current = initialFile;
+    pickFile(initialFile);
+  }, [open, initialFile]);
+
   // ── Decrypt + parse ────────────────────────────────────────────────────────
   const handleDecrypt = async () => {
     if (parsing) return; // Enter-key + button-click race — avoid overlapping parses
+    if (isSandboxMode) {
+      toast.error("Exit the demo sandbox to import real data");
+      return;
+    }
     if (!file) {
       toast.error("Choose your eCAS PDF first");
       return;
@@ -172,6 +178,23 @@ export function EcasImportDialog({
   const selectedRows = staged.filter((r) => r.selected);
   const selectedTotal = selectedRows.reduce((s, r) => s + r.amount, 0);
 
+  // A snapshot is ONE value per partition per date, but several detected
+  // holdings can map to the same partition (e.g. Zerodha and Dhan both
+  // defaulting to the first equity partition). They're summed into a single
+  // entry at commit — two entries for one (date, partition) would create
+  // duplicate local rows AND make the cloud upsert fail outright ("ON
+  // CONFLICT DO UPDATE command cannot affect row a second time").
+  const partitionTotals = new Map<PartitionId, { total: number; count: number }>();
+  for (const r of selectedRows) {
+    const acc = partitionTotals.get(r.partitionId) ?? { total: 0, count: 0 };
+    partitionTotals.set(r.partitionId, { total: acc.total + r.amount, count: acc.count + 1 });
+  }
+  const snapshotEntries = [...partitionTotals].map(([brokerPartition, { total }]) => ({
+    brokerPartition,
+    currentValue: Math.round(total * 100) / 100,
+  }));
+  const isSharedPartition = (id: PartitionId) => (partitionTotals.get(id)?.count ?? 0) > 1;
+
   const patchRow = (key: number, patch: Partial<StagedHolding>) =>
     setStaged((s) => s.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
@@ -185,16 +208,18 @@ export function EcasImportDialog({
       toast.error("Select at least one holding to record");
       return;
     }
+    if (isSandboxMode) {
+      toast.error("Exit the demo sandbox to import real data");
+      return;
+    }
     setCommitting(true);
     await new Promise((r) => setTimeout(r, 60)); // let the spinner paint before the sync batch write
-    addPortfolioSnapshots(
-      selectedRows.map((r) => ({ brokerPartition: r.partitionId, currentValue: r.amount })),
-      "Imported from eCAS PDF",
-      pinnedDate,
-    );
+    addPortfolioSnapshots(snapshotEntries, "Imported from eCAS PDF", pinnedDate);
     setCommitting(false);
+    const combined = selectedRows.length - snapshotEntries.length;
     toast.success(
-      `Recorded ${selectedRows.length} snapshot${selectedRows.length !== 1 ? "s" : ""} from your eCAS statement`,
+      `Recorded ${snapshotEntries.length} snapshot${snapshotEntries.length !== 1 ? "s" : ""} from your eCAS statement` +
+        (combined > 0 ? ` (holdings sharing a partition were combined)` : ""),
     );
     onOpenChange(false);
     resetAll();
@@ -222,56 +247,19 @@ export function EcasImportDialog({
         {/* ── Step 1: upload & password ────────────────────────────────────── */}
         {step === "upload" && (
           <div className="px-6 py-6 space-y-5 overflow-y-auto">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragging(true);
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragging(false);
-                pickFile(e.dataTransfer.files?.[0]);
-              }}
-              className={`w-full rounded-2xl border-2 border-dashed p-8 flex flex-col items-center gap-3 transition-all ${
-                dragging
-                  ? "border-primary bg-primary/10 shadow-[0_0_40px_-8px_oklch(0.72_0.18_155)] animate-pulse"
-                  : "border-glass-border hover:border-primary/40 hover:bg-white/[0.03]"
-              }`}
-            >
-              <UploadCloud className={`size-9 ${dragging ? "text-primary" : "text-muted-foreground"}`} />
-              <div className="text-center">
-                <p className="text-sm font-medium">
-                  {file ? file.name : dragging ? "Drop it here" : "Drag & drop your eCAS PDF"}
-                </p>
-                <p className="text-xs text-muted-foreground mt-1">
-                  {file ? "Click to choose a different file" : "or click to browse — from CDSL, NSDL, or your broker's app"}
-                </p>
-              </div>
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
+            {isSandboxMode && <SandboxImportNotice />}
+
+            <ImportDropZone
               accept=".pdf,application/pdf"
-              className="hidden"
-              onChange={(e) => {
-                pickFile(e.target.files?.[0]);
-                e.target.value = "";
-              }}
+              onFile={pickFile}
+              title="Drag & drop your eCAS PDF"
+              hint="or click to browse — from CDSL, NSDL, or your broker's app"
+              readyFile={file}
+              readyHint="Click to choose a different file"
+              disabled={isSandboxMode}
             />
 
-            <div className="space-y-1.5">
-              <p className="text-[11px] text-muted-foreground">
-                Need your statement? Generate or download here:
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {ECAS_HELPER_LINKS.map((l) => (
-                  <HelperLinkPill key={l.url} {...l} />
-                ))}
-              </div>
-            </div>
+            <HelperLinks heading="Need your statement? Generate or download here:" links={ECAS_HELPER_LINKS} />
 
             <div>
               <Label htmlFor="ecas-pw" className="text-[10px] uppercase tracking-wider text-muted-foreground">
@@ -309,10 +297,12 @@ export function EcasImportDialog({
               </p>
             )}
 
-            <p className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-full border border-[oklch(0.72_0.18_155_/_0.35)] text-[oklch(0.78_0.16_155)]">
-              🛡️ 100% client-side decryption — runs in your browser's memory; the PDF and password
-              never leave this device
-            </p>
+            <div>
+              <PrivacyBadge>
+                100% client-side decryption — runs in your browser's memory; the PDF and password
+                never leave this device
+              </PrivacyBadge>
+            </div>
 
             <div className="flex justify-between pt-1">
               <Button
@@ -329,7 +319,7 @@ export function EcasImportDialog({
               <Button
                 type="button"
                 onClick={() => void handleDecrypt()}
-                disabled={!file || parsing}
+                disabled={!file || parsing || isSandboxMode}
                 className="gradient-primary text-primary-foreground border-0 gap-2"
               >
                 {parsing ? <Loader2 className="size-4 animate-spin" /> : <FileLock2 className="size-4" />}
@@ -415,6 +405,11 @@ export function EcasImportDialog({
                             Updates the existing snapshot for {partitionLabel(r.partitionId)} on this date
                           </p>
                         )}
+                        {r.selected && isSharedPartition(r.partitionId) && (
+                          <p className="text-[10px] text-muted-foreground">
+                            Combined with other holdings mapped to {partitionLabel(r.partitionId)}
+                          </p>
+                        )}
                       </div>
                       <span className="tnum text-sm font-semibold shrink-0">
                         <Sensitive>{inr(r.amount)}</Sensitive>
@@ -452,11 +447,13 @@ export function EcasImportDialog({
               <Button
                 type="button"
                 onClick={() => void handleCommit()}
-                disabled={committing || selectedRows.length === 0 || brokerPartitions.length === 0}
+                disabled={
+                  committing || isSandboxMode || selectedRows.length === 0 || brokerPartitions.length === 0
+                }
                 className="gradient-primary text-primary-foreground border-0 gap-2 glow"
               >
                 {committing ? <Loader2 className="size-4 animate-spin" /> : <FileLock2 className="size-4" />}
-                Record {selectedRows.length} snapshot{selectedRows.length !== 1 ? "s" : ""}
+                Record {snapshotEntries.length} snapshot{snapshotEntries.length !== 1 ? "s" : ""}
               </Button>
             </div>
           </>
