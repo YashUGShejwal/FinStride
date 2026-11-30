@@ -455,8 +455,8 @@ export function CsvImportDrawer({
           </DialogTitle>
           <DialogDescription className="flex items-center gap-2 flex-wrap">
             <span>
-              Stage, review and tag transactions from a CSV export. Imported rows sync to your
-              ledger exactly like manual entries.
+              Stage, review and tag transactions from a CSV or Excel export. Imported rows sync to
+              your ledger exactly like manual entries.
             </span>
             {/* Scoped to what's true: PARSING is fully local — the file never
                 uploads anywhere. Rows the user imports sync like any manual

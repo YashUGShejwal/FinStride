@@ -1,7 +1,7 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   LayoutDashboard, Wallet, TrendingUp, PieChart, Rocket, Settings, User,
-  Plus, Camera, Download, Eye, EyeOff, HelpCircle, Sparkles,
+  Plus, Camera, Download, Eye, EyeOff, HelpCircle, Sparkles, FileUp, FileSpreadsheet, FileLock2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
@@ -20,11 +20,14 @@ export function CommandPalette({
   open,
   onOpenChange,
   onOpenTour,
+  onOpenImport,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Opens InteractiveTour — owned by the authenticated layout, same as onOpenChange. */
   onOpenTour: () => void;
+  /** Opens the universal ImportHub — also owned by the authenticated layout. */
+  onOpenImport: () => void;
 }) {
   const nav = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
@@ -119,6 +122,43 @@ export function CommandPalette({
             }
           >
             <Camera /> Add Portfolio Snapshot
+          </CommandItem>
+          <CommandItem onSelect={() => run(onOpenImport)}>
+            <FileUp /> Import a File…
+            <CommandShortcut>I</CommandShortcut>
+          </CommandItem>
+          {/* Straight to one hub's importer — the same ?action=import intent
+              ImportHub uses, just without a pre-detected file attached. */}
+          <CommandItem
+            onSelect={() =>
+              run(() =>
+                nav({ to: "/swing", search: { action: "import" }, replace: path.startsWith("/swing") }),
+              )
+            }
+          >
+            <FileSpreadsheet /> Import Tradebook
+          </CommandItem>
+          <CommandItem
+            onSelect={() =>
+              run(() =>
+                nav({
+                  to: "/cashflow",
+                  search: { tab: "ledger", action: "import" },
+                  replace: path.startsWith("/cashflow"),
+                }),
+              )
+            }
+          >
+            <Wallet /> Import Bank Statement
+          </CommandItem>
+          <CommandItem
+            onSelect={() =>
+              run(() =>
+                nav({ to: "/analytics", search: { action: "import" }, replace: path.startsWith("/analytics") }),
+              )
+            }
+          >
+            <FileLock2 /> Import eCAS PDF
           </CommandItem>
           <CommandItem
             onSelect={() =>

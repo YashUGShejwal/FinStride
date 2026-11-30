@@ -9,6 +9,7 @@ import {
   Plus, History, ChevronDown, ChevronUp, Trash2, TriangleAlert, FileLock2,
 } from "lucide-react";
 import { EcasImportDialog } from "@/components/EcasImportDialog";
+import { takeImportFile } from "@/lib/importers/handoff";
 import { toast } from "sonner";
 import {
   useStore,
@@ -37,11 +38,12 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 
-type AnalyticsSearch = { action?: "add-snapshot" };
+type AnalyticsSearch = { action?: "add-snapshot" | "import" };
 
 export const Route = createFileRoute("/_authenticated/analytics")({
   validateSearch: (search: Record<string, unknown>): AnalyticsSearch => ({
-    action: search.action === "add-snapshot" ? "add-snapshot" : undefined,
+    action:
+      search.action === "add-snapshot" || search.action === "import" ? search.action : undefined,
   }),
   component: AnalyticsPage,
 });
@@ -214,6 +216,8 @@ function AnalyticsPage() {
   const [filters, setFilters] = useState<AnalyticsFilter>(() => ({ partitions: [...ALL_PARTITIONS] }));
   const [addSnapshotOpen, setAddSnapshotOpen] = useState(false);
   const [ecasOpen, setEcasOpen] = useState(false);
+  /** A PDF ImportHub routed here — attached to EcasImportDialog on open. */
+  const [handoffFile, setHandoffFile] = useState<File | null>(null);
   // Set right before opening the dialog from a freshness chip so it opens
   // pre-selected to that target; cleared on close so a plain "+ Add Snapshot"
   // click afterwards falls back to the dialog's own default selection.
@@ -258,13 +262,22 @@ function AnalyticsPage() {
     setAddSnapshotOpen(true);
   };
 
-  // Deep-link intent from the command palette: ?action=add-snapshot opens the
-  // dialog, then the param is cleared so refresh/back doesn't re-trigger it.
+  // Deep-link intents, each cleared after use so refresh/back doesn't
+  // re-trigger: ?action=add-snapshot (palette) opens the snapshot dialog;
+  // ?action=import (ImportHub hand-off, palette "Import eCAS") opens the eCAS
+  // importer with the hub's PDF attached when there is one.
   const { action } = Route.useSearch();
   const nav = useNavigate({ from: Route.fullPath });
   useEffect(() => {
     if (action === "add-snapshot") {
       setAddSnapshotOpen(true);
+      void nav({ search: {}, replace: true });
+    } else if (action === "import") {
+      // takeImportFile is take-once — a StrictMode re-run gets null and must
+      // not overwrite the file the first run already set.
+      const file = takeImportFile("ecas");
+      if (file) setHandoffFile(file);
+      setEcasOpen(true);
       void nav({ search: {}, replace: true });
     }
   }, [action, nav]);
@@ -466,7 +479,14 @@ function AnalyticsPage() {
         </div>
       </header>
 
-      <EcasImportDialog open={ecasOpen} onOpenChange={setEcasOpen} />
+      <EcasImportDialog
+        open={ecasOpen}
+        onOpenChange={(v) => {
+          setEcasOpen(v);
+          if (!v) setHandoffFile(null);
+        }}
+        initialFile={handoffFile}
+      />
 
       <AddSnapshotDialog
         open={addSnapshotOpen}

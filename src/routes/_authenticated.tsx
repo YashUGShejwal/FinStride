@@ -2,7 +2,7 @@ import { createFileRoute, Link, Outlet, redirect, useNavigate, useRouterState } 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
-  Bell, Command as CommandIcon, Eye, EyeOff, HelpCircle, LayoutDashboard, LogOut,
+  Bell, Command as CommandIcon, Eye, EyeOff, FileUp, HelpCircle, LayoutDashboard, LogOut,
   PieChart, Rocket, Settings, Sparkles, TrendingUp, User, Wallet, WifiOff,
 } from "lucide-react";
 import { getStoredAuthUser, useAuth } from "@/lib/auth";
@@ -12,6 +12,7 @@ import { useModKeyLabel } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { CommandPalette } from "@/components/CommandPalette";
 import { HotkeysModal } from "@/components/HotkeysModal";
+import { ImportHub } from "@/components/ImportHub";
 import { InteractiveTour } from "@/components/InteractiveTour";
 import { Logo } from "@/components/Logo";
 import { OnboardingWizard } from "@/components/OnboardingWizard";
@@ -124,6 +125,7 @@ function WorkstationShell() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [hotkeysOpen, setHotkeysOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   // Auto-trigger once, on a genuinely fresh account — mirrors
   // OnboardingWizard's own "only ever opens, closing is exclusively the
@@ -134,8 +136,8 @@ function WorkstationShell() {
   }, [hydrated, hasCompletedTour, isFirstTimeUser]);
 
   // Global keyboard bindings — Cmd/Ctrl+K → palette, Cmd/Ctrl+Shift+P →
-  // stealth, N/T/S → quick-log a transaction/trade/snapshot, ? → this
-  // cheat sheet. Read through refs so the listener is attached exactly
+  // stealth, N/T/S → quick-log a transaction/trade/snapshot, I → import a
+  // file, ? → this cheat sheet. Read through refs so the listener is attached exactly
   // once: the store's context value (and nav's identity) can change on
   // renders this effect shouldn't re-subscribe for.
   const toggleStealthRef = useRef(toggleStealthMode);
@@ -208,6 +210,9 @@ function WorkstationShell() {
           search: { action: "add-snapshot" },
           replace: pathRef.current.startsWith("/analytics"),
         });
+      } else if (key === "i") {
+        e.preventDefault();
+        setImportOpen(true);
       } else if (key === "?") {
         e.preventDefault();
         setHotkeysOpen(true);
@@ -280,6 +285,15 @@ function WorkstationShell() {
               {modKey && (
                 <kbd className="hidden md:inline text-[10px] tracking-widest tnum">{modKey} K</kbd>
               )}
+            </button>
+
+            <button
+              onClick={() => setImportOpen(true)}
+              className="size-8 grid place-items-center rounded-lg border border-glass-border text-muted-foreground hover:text-foreground hover:bg-white/5 transition-colors"
+              aria-label="Import a file"
+              title="Import a file (I)"
+            >
+              <FileUp className="size-4" />
             </button>
 
             <button
@@ -369,8 +383,14 @@ function WorkstationShell() {
         </div>
       </nav>
 
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} onOpenTour={() => setTourOpen(true)} />
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        onOpenTour={() => setTourOpen(true)}
+        onOpenImport={() => setImportOpen(true)}
+      />
       <HotkeysModal open={hotkeysOpen} onOpenChange={setHotkeysOpen} />
+      <ImportHub open={importOpen} onOpenChange={setImportOpen} />
       <OnboardingWizard />
       <InteractiveTour open={tourOpen} onOpenChange={setTourOpen} />
     </div>

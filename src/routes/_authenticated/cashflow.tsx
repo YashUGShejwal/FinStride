@@ -6,6 +6,7 @@ import {
   CheckSquare, Square, CreditCard, CalendarCheck, ListChecks, BookOpenText,
 } from "lucide-react";
 import { CsvImportDrawer } from "@/components/CsvImportDrawer";
+import { takeImportFile } from "@/lib/importers/handoff";
 import { useStore, type PaymentMode, type TxType } from "@/lib/store";
 import { inr, fmtDate, todayLocalISO } from "@/lib/format";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
@@ -21,13 +22,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner";
 
 type CashflowTab = "ledger" | "obligations";
-type CashflowSearch = { tab?: CashflowTab; action?: "add" };
+type CashflowSearch = { tab?: CashflowTab; action?: "add" | "import" };
 
 export const Route = createFileRoute("/_authenticated/cashflow")({
   validateSearch: (search: Record<string, unknown>): CashflowSearch => ({
     tab:
       search.tab === "obligations" ? "obligations" : search.tab === "ledger" ? "ledger" : undefined,
-    action: search.action === "add" ? "add" : undefined,
+    action: search.action === "add" || search.action === "import" ? search.action : undefined,
   }),
   component: CashflowPage,
 });
@@ -42,6 +43,8 @@ function CashflowPage() {
   const nav = useNavigate({ from: Route.fullPath });
   const activeTab: CashflowTab = tab ?? "ledger";
   const [importOpen, setImportOpen] = useState(false);
+  /** A file ImportHub auto-detected as a statement — attached to CsvImportDrawer on open. */
+  const [handoffFile, setHandoffFile] = useState<File | null>(null);
 
   // The URL is the tab state: the command palette and the notifications bell
   // both deep-link straight into a specific segment.
@@ -49,9 +52,19 @@ function CashflowPage() {
     nav({ search: { tab: next }, replace: true });
 
   // ?action=add (palette "Add Transaction", dashboard quick card) expands the
-  // entry drawer; the param self-clears so refresh/back won't re-trigger it.
+  // entry drawer; ?action=import (ImportHub hand-off, palette "Import Bank
+  // Statement") opens the statement importer, with the hub's detected file
+  // attached when there is one. Either param self-clears so refresh/back
+  // won't re-trigger it.
   const openFormSignal = action === "add";
   useEffect(() => {
+    if (action === "import") {
+      // takeImportFile is take-once — a StrictMode re-run gets null and must
+      // not overwrite the file the first run already set.
+      const file = takeImportFile("statement");
+      if (file) setHandoffFile(file);
+      setImportOpen(true);
+    }
     if (action) void nav({ search: { tab }, replace: true });
   }, [action, tab, nav]);
 
@@ -76,7 +89,14 @@ function CashflowPage() {
         </Button>
       </header>
 
-      <CsvImportDrawer open={importOpen} onOpenChange={setImportOpen} />
+      <CsvImportDrawer
+        open={importOpen}
+        onOpenChange={(v) => {
+          setImportOpen(v);
+          if (!v) setHandoffFile(null);
+        }}
+        initialFile={handoffFile}
+      />
 
       {/* Segmented control */}
       <div className="inline-flex items-center gap-1 p-1 rounded-xl glass">
