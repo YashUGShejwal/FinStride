@@ -1,6 +1,8 @@
 /**
  * Pure text heuristics for CDSL/NSDL eCAS statements — everything that works
- * on already-extracted text lines, with NO dependency on pdf.js.
+ * on already-extracted text lines, with NO dependency on pdf.js. Also owns
+ * detectStatementKind(), which tells an eCAS apart from a CAMS/KFintech MF
+ * CAS (parsed separately in ./camsCasText.ts).
  *
  * Split out of ecasParser.ts so these functions can be unit-tested (and
  * reused) without loading pdfjs-dist, which ecasParser.ts imports at module
@@ -20,9 +22,48 @@ export type EcasHolding = {
   category: EcasHoldingCategory;
 };
 
+// ─── Statement kind ──────────────────────────────────────────────────────────
+/**
+ * Which family a decrypted CAS PDF belongs to:
+ *   - "nsdl_cdsl_ecas"   — a depository eCAS (demat accounts with a DP Id /
+ *                          BO Id / Client Id, plus an MF-folio section).
+ *   - "cams_kfintech_cas" — an RTA mutual fund CAS from CAMS / KFintech
+ *                          (incl. MFCentral), itemised per folio and scheme.
+ */
+export type StatementKind = "nsdl_cdsl_ecas" | "cams_kfintech_cas";
+
+/** A demat account identifier — an RTA CAS lists folios, never one of these. */
+const DEMAT_ID_MARKERS = [/\bDP\s*ID\b/i, /\bBO\s*ID\b/i, /\bClient\s*ID\b/i];
+
+/** CAMS / KFintech fingerprints. An eCAS's MF section can carry a few of these too, which is why a demat id overrides them. */
+const RTA_MARKERS = [
+  /\bCAMS\b/,
+  /\bKFin\s*Tech(?:nologies)?\b/i,
+  /\bKarvy\b/i,
+  /\bMF\s*Central\b/i,
+  /Consolidated\s+Account\s+Summary/i,
+  /Closing\s+Unit\s+Balance/i,
+  /\bRegistrar\s*:/i,
+  /\bFolio\s*No/i,
+  /\bINF[A-Z0-9]{9}\b/,
+];
+
+/**
+ * Classify a decrypted statement from its text. A DP/BO/Client Id means a
+ * depository eCAS outright; otherwise two or more RTA fingerprints mean a
+ * CAMS/KFintech MF CAS. Anything else stays on the (original) eCAS path.
+ */
+export function detectStatementKind(lines: string[]): StatementKind {
+  const text = lines.join("\n");
+  if (DEMAT_ID_MARKERS.some((re) => re.test(text))) return "nsdl_cdsl_ecas";
+  const rtaHits = RTA_MARKERS.filter((re) => re.test(text)).length;
+  return rtaHits >= 2 ? "cams_kfintech_cas" : "nsdl_cdsl_ecas";
+}
+
 // ─── Known DP / broker aliases ───────────────────────────────────────────────
-// Substring aliases (brand name + known legal-entity variants), matched
-// case-insensitively against extracted lines. Legal entity names shift over
+// Brand names + known legal-entity variants, matched case-insensitively as
+// WHOLE WORDS against extracted lines (a plain substring match let "dhan" hit
+// "Dhanlaxmi Bank" and invent a Dhan holding). Legal entity names shift over
 // time (rebrands, corporate restructuring) and eCAS layouts render them
 // inconsistently, so this list is deliberately generous rather than exact —
 // a miss here just means the row surfaces under its raw statement label
@@ -35,8 +76,24 @@ const BROKER_ALIASES: { label: string; aliases: string[] }[] = [
   { label: "Angel One", aliases: ["angel one", "angel broking"] },
   { label: "Upstox", aliases: ["upstox", "rksv"] },
   { label: "ICICI Securities", aliases: ["icici securities", "icicidirect"] },
-  { label: "HDFC Securities", aliases: ["hdfc securities", "hdfc sec "] },
+  { label: "HDFC Securities", aliases: ["hdfc securities", "hdfc sec"] },
 ];
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** One whole-word, case-insensitive matcher per broker ("angel one" also matches "Angel  One"). */
+const BROKER_MATCHERS = BROKER_ALIASES.map(({ label, aliases }) => ({
+  label,
+  re: new RegExp(
+    `\\b(?:${aliases.map((a) => escapeRegExp(a.trim()).replace(/\s+/g, "\\s+")).join("|")})\\b`,
+    "i",
+  ),
+}));
+
+/** The broker a line names, or null. Exported for testing. */
+export function matchBrokerAlias(line: string): string | null {
+  return BROKER_MATCHERS.find((b) => b.re.test(line))?.label ?? null;
+}
 
 const MF_SECTION_ALIASES = ["mutual fund", "amc name", "folio no", "scheme name"];
 const ETF_HINT = /\betf\b/i;
@@ -130,21 +187,20 @@ export function extractBrokerHoldings(lines: string[]): EcasHolding[] {
   const holdings: EcasHolding[] = [];
   const seenCount = new Map<string, number>();
   for (let i = 0; i < lines.length; i++) {
-    const lower = lines[i].toLowerCase();
-    const hit = BROKER_ALIASES.find((b) => b.aliases.some((a) => lower.includes(a)));
-    if (!hit) continue;
+    const label = matchBrokerAlias(lines[i]);
+    if (!label) continue;
 
     const window = lines.slice(i, Math.min(lines.length, i + BROKER_SCAN_WINDOW));
     const amount = bestValueInWindow(window);
     if (amount === null) continue; // mention with no nearby value — likely boilerplate, not a holding
 
-    const n = (seenCount.get(hit.label) ?? 0) + 1;
-    seenCount.set(hit.label, n);
+    const n = (seenCount.get(label) ?? 0) + 1;
+    seenCount.set(label, n);
     const category: EcasHoldingCategory = window.some((l) => ETF_HINT.test(l))
       ? "long_term_etf"
       : "equity_swing";
     holdings.push({
-      sourceName: n === 1 ? hit.label : `${hit.label} (${n})`,
+      sourceName: n === 1 ? label : `${label} (${n})`,
       amount,
       category,
     });

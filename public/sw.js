@@ -1,7 +1,10 @@
 // FinStride service worker — lightweight, dependency-free offline caching.
 //
 // Strategies:
-//   • Static assets (JS/CSS/fonts/icons): cache-first, falling back to network.
+//   • Static assets (JS incl. .mjs modules/workers, CSS, fonts, icons):
+//     cache-first, falling back to network. .mjs matters: the build emits the
+//     pdf.js worker as pdf.worker.min-<hash>.mjs, and without it cached the
+//     eCAS / MF CAS importer can't decrypt a PDF offline.
 //   • Page navigations: network-first, falling back to the cached "/" shell
 //     when the network is unreachable.
 //   • Supabase (and any /rest, /auth API path): always network, never cached —
@@ -10,12 +13,12 @@
 // Bump CACHE_VERSION whenever the caching logic itself changes so activate's
 // cleanup drops the old caches; app code changes don't need a bump since
 // assets are already content-hashed by the build.
-const CACHE_VERSION = "v1";
+const CACHE_VERSION = "v2"; // v2: .mjs added to STATIC_EXTENSION_RE
 const STATIC_CACHE = `finstride-static-${CACHE_VERSION}`;
 const SHELL_CACHE = `finstride-shell-${CACHE_VERSION}`;
 const SHELL_URL = "/";
 
-const STATIC_EXTENSION_RE = /\.(?:js|css|woff2?|ttf|otf|eot|png|jpe?g|svg|gif|webp|ico)$/;
+const STATIC_EXTENSION_RE = /\.(?:m?js|css|woff2?|ttf|otf|eot|png|jpe?g|svg|gif|webp|ico)$/;
 
 function isApiRequest(url) {
   return (

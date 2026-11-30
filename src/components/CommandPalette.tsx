@@ -158,7 +158,7 @@ export function CommandPalette({
               )
             }
           >
-            <FileLock2 /> Import eCAS PDF
+            <FileLock2 /> Import eCAS / MF CAS PDF
           </CommandItem>
           <CommandItem
             onSelect={() =>

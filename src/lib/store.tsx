@@ -4,6 +4,13 @@ import { useAuth } from "@/lib/auth";
 import { getDemoSnapshot } from "@/lib/demoData";
 import { isRunningStandalone, type BeforeInstallPromptEvent } from "@/lib/platform";
 import {
+  hasUnsyncedWrites,
+  PENDING_WRITES_KEY,
+  recoverInterruptedWrites,
+  trackedWrite,
+  UNSYNCED_WRITE_KEY,
+} from "@/lib/pendingWrites";
+import {
   deleteAllSnapshotRows,
   deleteGrindLogRow,
   deleteHustleEntryRow,
@@ -1383,8 +1390,6 @@ const SNAP_KEY = "finstride.portfolio.snapshots";
 const CACHE_OWNER_KEY = "finstride.cache.owner";
 const LOCAL_OWNER = "local";
 
-/** See the trackedWrite()/getPendingWriteCount() doc comment below for what this guards. */
-const PENDING_WRITES_KEY = "finstride.pendingWrites";
 
 const ALL_LOCAL_KEYS = [
   TX_KEY,
@@ -1403,6 +1408,7 @@ const ALL_LOCAL_KEYS = [
   HAS_COMPLETED_TOUR_KEY,
   PENDING_KEY,
   PENDING_WRITES_KEY,
+  UNSYNCED_WRITE_KEY,
   CUSTOM_OBLIGATIONS_KEY,
   CUSTOM_OBLIGATIONS_PENDING_KEY,
   PROJECTION_SETTINGS_KEY,
@@ -1580,49 +1586,13 @@ function writeCacheOwner(owner: string): void {
   }
 }
 
-/**
- * Count of remote writes fired but not yet confirmed successful, persisted so
- * it survives a reload/offline period (unlike a plain in-memory ref).
- *
- * This is a deliberately minimal safety net, not a durable retry queue: it
- * does not know WHAT failed or replay it, only THAT something might still be
- * unsynced. Its one job is to block the load effect's "cloud wins" wholesale
- * state replacement while the count is nonzero — without it, a write that
- * failed (offline, expired token, RLS rejection — repository.ts logs these to
- * the console and nothing else) would be permanently and silently erased the
- * next time a load succeeds and overwrites local state with the cloud's
- * (never-received-that-write) version.
- */
-function getPendingWriteCount(): number {
-  try {
-    return Number(localStorage.getItem(PENDING_WRITES_KEY)) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-function adjustPendingWriteCount(delta: number): void {
-  try {
-    const next = Math.max(0, getPendingWriteCount() + delta);
-    if (next === 0) localStorage.removeItem(PENDING_WRITES_KEY);
-    else localStorage.setItem(PENDING_WRITES_KEY, String(next));
-  } catch {
-    // Ignore — worst case the safety net can't engage this session.
-  }
-}
-
-/**
- * Fire a remote write, tracking it in the pending-write count for the
- * duration. On failure the count is deliberately left incremented (see
- * PENDING_WRITES_KEY) rather than decremented, so a failed write keeps
- * blocking "cloud wins" until the user is back online and something succeeds.
- */
-function trackedWrite(promise: Promise<boolean>): void {
-  adjustPendingWriteCount(1);
-  void promise.then((ok) => {
-    if (ok) adjustPendingWriteCount(-1);
-  });
-}
+// Remote-write tracking — trackedWrite() and the "cloud wins" guard
+// (hasUnsyncedWrites) live in ./pendingWrites.ts. Its one job is to block the
+// load effect's wholesale state replacement while a write is in flight or a
+// failed one hasn't been followed by a success — without it, a write that
+// failed (offline, expired token, RLS rejection — repository.ts logs these to
+// the console and nothing else) would be silently erased the next time a load
+// succeeds and overwrites local state with the cloud's version.
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const { user, loading: authLoading } = useAuth();
@@ -1799,6 +1769,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
       const identity = userId ?? LOCAL_OWNER;
       const priorOwner = cloudEnabled ? readCacheOwner() : LOCAL_OWNER;
+      // An in-flight count left by a page that closed mid-write would
+      // otherwise never reach zero — fold it into the "unsynced" flag.
+      recoverInterruptedWrites();
 
       // Cross-tenant guard: if this browser's cache belongs to a different
       // Supabase user, drop it rather than rendering — or worse, uploading —
@@ -1922,12 +1895,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         // over this now-stale snapshot instead of silently discarding it.
         // The read itself succeeded, so ownership bookkeeping is still accurate.
         writeCacheOwner(identity);
-      } else if (getPendingWriteCount() > 0) {
-        // A write from THIS or an earlier (possibly offline) session never
-        // confirmed success. Applying "cloud wins" now would silently delete
+      } else if (hasUnsyncedWrites()) {
+        // A write from THIS or an earlier (possibly offline) session is still
+        // in flight or failed. Applying "cloud wins" now would silently delete
         // exactly those rows, since the cloud never received them — keep
-        // local authoritative until a write actually succeeds and clears
-        // the count, rather than trusting a read that's known to be incomplete.
+        // local authoritative until a later write succeeds and clears the
+        // flag, rather than trusting a read that's known to be incomplete.
         toast.error("Some earlier changes haven't synced yet — keeping your local copy for now.");
         writeCacheOwner(identity);
       } else {

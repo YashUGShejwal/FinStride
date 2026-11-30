@@ -64,9 +64,10 @@ import { useStore, type BrokerPartition, type PartitionId, type Trade } from "@/
 import { FNO_REGEX, decodeFnoSymbol, type FnoContractInfo } from "@/lib/blueprintRules";
 import {
   applyTradeMapping,
+  buildManualTradeMapping,
   parseTradebookGrid,
+  suggestTradeColumns,
   type ParsedTradeRow,
-  type TradeColumnMapping,
 } from "@/lib/parsers/tradebookParser";
 import {
   classifyImportFile,
@@ -247,6 +248,10 @@ export function TradeImportModal({
   const [mapSide, setMapSide] = useState("");
   const [mapQty, setMapQty] = useState("");
   const [mapPrice, setMapPrice] = useState("");
+  // Optional manual-mapper columns — "" or NO_COLUMN means "not in this file".
+  const [mapExecId, setMapExecId] = useState("");
+  const [mapExecTime, setMapExecTime] = useState("");
+  const [mapCharges, setMapCharges] = useState<number[]>([]);
   const [q, setQ] = useState("");
   const [importing, setImporting] = useState(false);
   /** The last `initialFile` attached — so the same File object is never re-attached after a reset (or a StrictMode double effect). */
@@ -278,6 +283,9 @@ export function TradeImportModal({
     setMapSide("");
     setMapQty("");
     setMapPrice("");
+    setMapExecId("");
+    setMapExecTime("");
+    setMapCharges([]);
     setQ("");
     setImporting(false);
   };
@@ -567,6 +575,19 @@ export function TradeImportModal({
     }
     if (result.status === "needs-mapping") {
       setMapCtx({ headers: result.headers, headerRowIndex: result.headerRowIndex, grid: result.grid });
+      // Pre-fill whatever the header DOES reveal — including the optional
+      // trade id / charges / execution time columns, which dedup, net P&L
+      // and same-day FIFO ordering depend on.
+      const s = suggestTradeColumns(result.headers);
+      const pick = (idx: number | undefined) => (idx === undefined ? "" : String(idx));
+      setMapSymbol(pick(s.symbol));
+      setMapDate(pick(s.date));
+      setMapSide(pick(s.side));
+      setMapQty(pick(s.quantity));
+      setMapPrice(pick(s.price));
+      setMapExecId(pick(s.executionId));
+      setMapExecTime(pick(s.executionTime));
+      setMapCharges(s.chargeColumns ?? []);
       setStep("map");
       return;
     }
@@ -575,18 +596,26 @@ export function TradeImportModal({
 
   const applyManualMapping = () => {
     if (!mapCtx) return;
-    if (!mapSymbol || !mapDate || !mapSide || !mapQty || !mapPrice) {
-      toast.error("Map every column first");
+    const idx = (v: string) => (v === "" || v === NO_COLUMN ? undefined : Number(v));
+    const built = buildManualTradeMapping({
+      symbol: idx(mapSymbol),
+      date: idx(mapDate),
+      side: idx(mapSide),
+      quantity: idx(mapQty),
+      price: idx(mapPrice),
+      executionId: idx(mapExecId),
+      executionTime: idx(mapExecTime),
+      chargeColumns: mapCharges,
+    });
+    if (!built.ok) {
+      toast.error(built.reason);
       return;
     }
-    const mapping: TradeColumnMapping = {
-      symbol: Number(mapSymbol),
-      date: Number(mapDate),
-      side: Number(mapSide),
-      quantity: Number(mapQty),
-      price: Number(mapPrice),
-    };
-    const { rows, skippedRows: skipped } = applyTradeMapping(mapCtx.grid, mapCtx.headerRowIndex, mapping);
+    const { rows, skippedRows: skipped } = applyTradeMapping(
+      mapCtx.grid,
+      mapCtx.headerRowIndex,
+      built.mapping,
+    );
     if (rows.length === 0) {
       toast.error("No parsable trades with that mapping — check the column choices");
       return;
@@ -869,7 +898,8 @@ export function TradeImportModal({
         {step === "map" && mapCtx && (
           <div className="px-6 py-6 space-y-4 overflow-y-auto">
             <p className="text-sm text-muted-foreground">
-              Couldn't auto-detect the columns — map them by hand below.
+              Couldn't auto-detect the columns — map them by hand below. Anything we could recognise
+              is already filled in.
             </p>
             <div className="grid sm:grid-cols-2 gap-3">
               <MapField label="Symbol column" value={mapSymbol} onChange={setMapSymbol} headers={mapCtx.headers} />
@@ -877,6 +907,35 @@ export function TradeImportModal({
               <MapField label="Buy/Sell column" value={mapSide} onChange={setMapSide} headers={mapCtx.headers} />
               <MapField label="Quantity column" value={mapQty} onChange={setMapQty} headers={mapCtx.headers} />
               <MapField label="Price column" value={mapPrice} onChange={setMapPrice} headers={mapCtx.headers} />
+            </div>
+            <div className="rounded-2xl border border-glass-border bg-white/[0.03] p-4 space-y-3">
+              <p className="text-[11px] text-muted-foreground">
+                Optional — map these if your file has them: the order/trade ID stops a re-import from
+                applying the same close twice, charges give you net P&amp;L, and the execution time
+                orders same-day buys and sells correctly.
+              </p>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <MapField
+                  label="Order / Trade ID column"
+                  value={mapExecId}
+                  onChange={setMapExecId}
+                  headers={mapCtx.headers}
+                  optional
+                />
+                <MapField
+                  label="Execution time column"
+                  value={mapExecTime}
+                  onChange={setMapExecTime}
+                  headers={mapCtx.headers}
+                  optional
+                />
+              </div>
+              <ChargeColumnsField
+                headers={mapCtx.headers}
+                value={mapCharges}
+                onChange={setMapCharges}
+                exclude={[mapSymbol, mapDate, mapSide, mapQty, mapPrice, mapExecId, mapExecTime]}
+              />
             </div>
             <div className="flex justify-between pt-2">
               <Button variant="outline" className="border-glass-border" onClick={resetAll}>
@@ -1339,25 +1398,32 @@ function SummaryStat({
   );
 }
 
+/** Select value for "this file has no such column" — Radix Select items can't use "". */
+const NO_COLUMN = "none";
+
 function MapField({
   label,
   value,
   onChange,
   headers,
+  optional = false,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   headers: string[];
+  /** Adds a "Not in this file" choice and a matching placeholder. */
+  optional?: boolean;
 }) {
   return (
     <div>
       <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</Label>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger className="bg-input/40 border-glass-border mt-1.5">
-          <SelectValue placeholder="Pick a column" />
+        <SelectTrigger aria-label={label} className="bg-input/40 border-glass-border mt-1.5">
+          <SelectValue placeholder={optional ? "Not in this file" : "Pick a column"} />
         </SelectTrigger>
         <SelectContent>
+          {optional && <SelectItem value={NO_COLUMN}>Not in this file</SelectItem>}
           {headers.map((h, i) => (
             <SelectItem key={i} value={String(i)}>
               {h}
@@ -1365,6 +1431,61 @@ function MapField({
           ))}
         </SelectContent>
       </Select>
+    </div>
+  );
+}
+
+/**
+ * Multi-pick for charge columns — every picked column is summed per fill
+ * (brokerage + STT + GST…, or one combined "Charges" column). Columns already
+ * used by another field are hidden so one column can't mean two things.
+ */
+function ChargeColumnsField({
+  headers,
+  value,
+  onChange,
+  exclude,
+}: {
+  headers: string[];
+  value: number[];
+  onChange: (v: number[]) => void;
+  exclude: string[];
+}) {
+  const choices = headers
+    .map((h, i) => ({ h, i }))
+    .filter(({ i }) => value.includes(i) || !exclude.includes(String(i)));
+  const toggle = (i: number) =>
+    onChange(value.includes(i) ? value.filter((v) => v !== i) : [...value, i].sort((a, b) => a - b));
+  return (
+    <div>
+      <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
+        Charges columns <span className="normal-case tracking-normal">(summed per trade)</span>
+      </p>
+      <div className="flex flex-wrap gap-1.5 mt-1.5" role="group" aria-label="Charges columns">
+        {choices.map(({ h, i }) => {
+          const active = value.includes(i);
+          return (
+            <button
+              key={i}
+              type="button"
+              aria-pressed={active}
+              onClick={() => toggle(i)}
+              className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${
+                active
+                  ? "border-primary/50 bg-primary/15 text-foreground"
+                  : "border-glass-border text-muted-foreground hover:text-foreground hover:border-primary/40"
+              }`}
+            >
+              {h}
+            </button>
+          );
+        })}
+      </div>
+      {value.length === 0 && (
+        <p className="text-[11px] text-muted-foreground mt-1.5">
+          None picked — P&amp;L will be gross of charges.
+        </p>
+      )}
     </div>
   );
 }

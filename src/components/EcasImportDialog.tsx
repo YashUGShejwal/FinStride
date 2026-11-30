@@ -1,7 +1,8 @@
 /**
- * eCAS (CDSL/NSDL Consolidated Account Statement) PDF import — decrypt,
- * detect holdings, map each to a brokerPartition, commit as one batch of
- * portfolio snapshots (Track 3.2).
+ * CAS PDF import — a CDSL/NSDL eCAS or a CAMS/KFintech mutual fund CAS:
+ * decrypt, detect holdings (broker accounts for an eCAS, one row per scheme
+ * for an MF CAS), map each to a brokerPartition, commit as one batch of
+ * portfolio snapshots (Track 3.2; MF CAS in v3.5.1).
  *
  * The parser (src/lib/parsers/ecasParser.ts) is pulled in via a DYNAMIC
  * import inside the submit handler, never a static top-level import here.
@@ -20,7 +21,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useStore, type BrokerPartition, type PartitionId } from "@/lib/store";
-import type { EcasHolding, EcasHoldingCategory } from "@/lib/parsers/ecasText";
+import type { EcasHolding, EcasHoldingCategory, StatementKind } from "@/lib/parsers/ecasText";
+import type { MfScheme } from "@/lib/parsers/camsCasText";
 import { inr, pinToNoonUTC, todayLocalISO } from "@/lib/format";
 import { Sensitive } from "@/components/Sensitive";
 import { ImportDropZone } from "@/components/import/ImportDropZone";
@@ -41,21 +43,42 @@ type StagedHolding = EcasHolding & {
   key: number;
   selected: boolean;
   partitionId: PartitionId;
+  /** The scheme row behind this holding — MF CAS only. */
+  scheme?: MfScheme;
 };
 
 const EMERALD = "text-[oklch(0.78_0.16_155)]";
 const AMBER = "text-[oklch(0.82_0.13_80)]";
+const ROSE = "text-[oklch(0.78_0.18_25)]";
 
-/** Where to actually get an eCAS — CDSL/NSDL cover demat, MFCentral covers MF-only folios. */
+/** Where to actually get a CAS — CDSL/NSDL cover demat, MFCentral issues the combined CAMS + KFintech MF CAS. */
 const ECAS_HELPER_LINKS = [
   { label: "CDSL eCAS", url: "https://www.cdslindia.com/cas/logincas.aspx" },
   { label: "NSDL CAS", url: "https://cas.nsdl.com/" },
-  { label: "MFCentral", url: "https://www.mfcentral.com/" },
+  { label: "MFCentral (CAMS + KFintech)", url: "https://www.mfcentral.com/" },
 ];
+
+const KIND_LABEL: Record<StatementKind, string> = {
+  nsdl_cdsl_ecas: "CDSL / NSDL eCAS",
+  cams_kfintech_cas: "CAMS / KFintech mutual fund CAS",
+};
+
+const unitsFmt = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 3 });
+const navFmt = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 
 /** First brokerPartition matching the holding's category, else the first partition overall. */
 function defaultPartitionFor(category: EcasHoldingCategory, brokerPartitions: BrokerPartition[]): PartitionId {
   return (brokerPartitions.find((p) => p.category === category) ?? brokerPartitions[0])?.id ?? "";
+}
+
+/** One staged row per scheme — every scheme defaults to the Mutual Funds partition. */
+function schemeHoldings(schemes: MfScheme[]): (EcasHolding & { scheme: MfScheme })[] {
+  return schemes.map((s) => ({
+    sourceName: s.schemeName || `Folio ${s.folio || "?"}`,
+    amount: s.marketValue,
+    category: "mutual_funds",
+    scheme: s,
+  }));
 }
 
 export function EcasImportDialog({
@@ -84,6 +107,8 @@ export function EcasImportDialog({
   const [showRawPreview, setShowRawPreview] = useState(false);
 
   const [statementDate, setStatementDate] = useState(todayLocalISO());
+  const [statementKind, setStatementKind] = useState<StatementKind>("nsdl_cdsl_ecas");
+  const [skippedZeroBalance, setSkippedZeroBalance] = useState(0);
   const [staged, setStaged] = useState<StagedHolding[]>([]);
   const [committing, setCommitting] = useState(false);
   /** The last `initialFile` attached — so the same File object is never re-attached after a reset (or a StrictMode double effect). */
@@ -99,6 +124,8 @@ export function EcasImportDialog({
     setRawPreview("");
     setShowRawPreview(false);
     setStatementDate(todayLocalISO());
+    setStatementKind("nsdl_cdsl_ecas");
+    setSkippedZeroBalance(0);
     setStaged([]);
     setCommitting(false);
   };
@@ -127,7 +154,7 @@ export function EcasImportDialog({
       return;
     }
     if (!file) {
-      toast.error("Choose your eCAS PDF first");
+      toast.error("Choose your CAS PDF first");
       return;
     }
     setParsing(true);
@@ -144,7 +171,9 @@ export function EcasImportDialog({
         return;
       }
       if (outcome.status === "wrong-password") {
-        setErrorMsg("That password didn't unlock the file — check the PAN/DOB format and try again.");
+        setErrorMsg(
+          "That password didn't unlock the file — an eCAS uses your PAN/DOB, an MF CAS the password you set when requesting it.",
+        );
         return;
       }
       if (outcome.status === "error") {
@@ -154,8 +183,14 @@ export function EcasImportDialog({
 
       setRawPreview(outcome.rawTextPreview ?? "");
       setStatementDate(outcome.statementDate || todayLocalISO());
+      setStatementKind(outcome.statementKind);
+      setSkippedZeroBalance(outcome.skippedZeroBalance);
+      const holdings: (EcasHolding & { scheme?: MfScheme })[] =
+        outcome.statementKind === "cams_kfintech_cas"
+          ? schemeHoldings(outcome.schemes)
+          : outcome.holdings;
       setStaged(
-        outcome.holdings.map((h, i) => ({
+        holdings.map((h, i) => ({
           ...h,
           key: i,
           selected: true,
@@ -198,6 +233,15 @@ export function EcasImportDialog({
   const patchRow = (key: number, patch: Partial<StagedHolding>) =>
     setStaged((s) => s.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
+  const isMfCas = statementKind === "cams_kfintech_cas";
+  /** The partition every row shares, if they all share one — shown by the "Map all schemes to…" picker. */
+  const commonPartition =
+    staged.length > 0 && staged.every((r) => r.partitionId === staged[0].partitionId)
+      ? staged[0].partitionId
+      : "";
+  const mapAllTo = (partitionId: PartitionId) =>
+    setStaged((s) => s.map((r) => ({ ...r, partitionId })));
+
   // ── Commit ─────────────────────────────────────────────────────────────────
   const handleCommit = async () => {
     if (!statementDate) {
@@ -214,12 +258,18 @@ export function EcasImportDialog({
     }
     setCommitting(true);
     await new Promise((r) => setTimeout(r, 60)); // let the spinner paint before the sync batch write
-    addPortfolioSnapshots(snapshotEntries, "Imported from eCAS PDF", pinnedDate);
+    addPortfolioSnapshots(
+      snapshotEntries,
+      isMfCas ? "Imported from CAMS/KFintech MF CAS" : "Imported from eCAS PDF",
+      pinnedDate,
+    );
     setCommitting(false);
     const combined = selectedRows.length - snapshotEntries.length;
     toast.success(
-      `Recorded ${snapshotEntries.length} snapshot${snapshotEntries.length !== 1 ? "s" : ""} from your eCAS statement` +
-        (combined > 0 ? ` (holdings sharing a partition were combined)` : ""),
+      `Recorded ${snapshotEntries.length} snapshot${snapshotEntries.length !== 1 ? "s" : ""} from your ${isMfCas ? "MF CAS" : "eCAS"}` +
+        (combined > 0
+          ? ` (${isMfCas ? "schemes" : "holdings"} sharing a partition were combined)`
+          : ""),
     );
     onOpenChange(false);
     resetAll();
@@ -236,11 +286,11 @@ export function EcasImportDialog({
       <DialogContent className="glass-strong border-glass-border sm:max-w-2xl w-[calc(100vw-2rem)] max-h-[88vh] flex flex-col gap-0 p-0 overflow-hidden">
         <DialogHeader className="px-6 pt-6 pb-4 border-b border-glass-border shrink-0">
           <DialogTitle className="font-display tracking-tight flex items-center gap-2">
-            <FileLock2 className="size-4 text-primary" /> Import eCAS statement
+            <FileLock2 className="size-4 text-primary" /> Import a CAS statement
           </DialogTitle>
           <DialogDescription>
-            Decrypt your CDSL/NSDL Consolidated Account Statement and record holdings as portfolio
-            snapshots.
+            Decrypt a CDSL/NSDL eCAS or a CAMS/KFintech mutual fund CAS and record its holdings as
+            portfolio snapshots.
           </DialogDescription>
         </DialogHeader>
 
@@ -252,8 +302,8 @@ export function EcasImportDialog({
             <ImportDropZone
               accept=".pdf,application/pdf"
               onFile={pickFile}
-              title="Drag & drop your eCAS PDF"
-              hint="or click to browse — from CDSL, NSDL, or your broker's app"
+              title="Drag & drop your CAS PDF"
+              hint="or click to browse — a CDSL/NSDL eCAS, or a CAMS/KFintech MF CAS (e.g. from MFCentral)"
               readyFile={file}
               readyHint="Click to choose a different file"
               disabled={isSandboxMode}
@@ -287,7 +337,8 @@ export function EcasImportDialog({
                 </button>
               </div>
               <p className="text-[11px] text-muted-foreground mt-1.5">
-                Usually your PAN in UPPERCASE, or your date of birth as DDMMYYYY.
+                eCAS: usually your PAN in UPPERCASE, or your date of birth as DDMMYYYY. CAMS/KFintech
+                MF CAS: the password you chose when requesting it.
               </p>
             </div>
 
@@ -347,24 +398,62 @@ export function EcasImportDialog({
                   <p className={`text-[11px] mt-1 ${AMBER}`}>Couldn't detect a date — pick one above.</p>
                 )}
               </div>
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex items-center justify-between gap-3 text-xs">
                 <span className="text-muted-foreground">
-                  {staged.length} holding{staged.length !== 1 ? "s" : ""} detected ·{" "}
-                  {selectedRows.length} selected
+                  <span className="text-foreground font-medium">{KIND_LABEL[statementKind]}</span> ·{" "}
+                  {staged.length} {isMfCas ? "scheme" : "holding"}
+                  {staged.length !== 1 ? "s" : ""} detected · {selectedRows.length} selected
+                  {isMfCas && skippedZeroBalance > 0 && (
+                    <>
+                      {" "}
+                      · {skippedZeroBalance} closed folio{skippedZeroBalance !== 1 ? "s" : ""} skipped
+                    </>
+                  )}
                 </span>
-                <span className={`tnum font-semibold ${EMERALD}`}>
+                <span className={`tnum font-semibold shrink-0 ${EMERALD}`}>
                   <Sensitive>{inr(selectedTotal)}</Sensitive>
                 </span>
               </div>
+              {isMfCas && staged.length > 1 && brokerPartitions.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                    Map all schemes to
+                  </Label>
+                  <Select value={commonPartition} onValueChange={(v: PartitionId) => mapAllTo(v)}>
+                    <SelectTrigger
+                      aria-label="Map all schemes to a partition"
+                      className="h-8 w-48 text-xs bg-input/40 border-glass-border"
+                    >
+                      <SelectValue placeholder="Map all schemes to…" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {brokerPartitions.map((p) => (
+                        <SelectItem key={p.id} value={p.id}>
+                          {p.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {commonPartition && selectedRows.length > 1 && (
+                    <span className="text-[10px] text-muted-foreground">
+                      Recorded as one snapshot — schemes in the same partition are summed
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="flex-1 overflow-y-auto px-6 py-3">
               {staged.length === 0 ? (
                 <div className="text-center py-8 space-y-3">
                   <p className="text-sm text-muted-foreground">
-                    No holdings were auto-detected in this statement. Your data model here doesn't
-                    change what's in the PDF — you can still add snapshots manually from the values
-                    shown in your statement.
+                    {isMfCas
+                      ? `No live schemes were detected in this ${KIND_LABEL[statementKind]}${
+                          skippedZeroBalance > 0 ? ` (${skippedZeroBalance} closed folio${skippedZeroBalance !== 1 ? "s" : ""} skipped)` : ""
+                        }.`
+                      : "No holdings were auto-detected in this statement."}{" "}
+                    Your data model here doesn't change what's in the PDF — you can still add
+                    snapshots manually from the values shown in your statement.
                   </p>
                   {rawPreview && (
                     <button
@@ -399,7 +488,10 @@ export function EcasImportDialog({
                         {r.selected ? <CheckSquare className="size-4" /> : <Square className="size-4" />}
                       </button>
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium truncate">{r.sourceName}</p>
+                        <p className="text-sm font-medium truncate" title={r.sourceName}>
+                          {r.sourceName}
+                        </p>
+                        {r.scheme && <SchemeDetails scheme={r.scheme} />}
                         {willUpdate(r.partitionId) && (
                           <p className={`text-[10px] ${AMBER}`}>
                             Updates the existing snapshot for {partitionLabel(r.partitionId)} on this date
@@ -407,7 +499,8 @@ export function EcasImportDialog({
                         )}
                         {r.selected && isSharedPartition(r.partitionId) && (
                           <p className="text-[10px] text-muted-foreground">
-                            Combined with other holdings mapped to {partitionLabel(r.partitionId)}
+                            Combined with other {isMfCas ? "schemes" : "holdings"} mapped to{" "}
+                            {partitionLabel(r.partitionId)}
                           </p>
                         )}
                       </div>
@@ -418,7 +511,10 @@ export function EcasImportDialog({
                         value={r.partitionId}
                         onValueChange={(v: PartitionId) => patchRow(r.key, { partitionId: v })}
                       >
-                        <SelectTrigger className="h-8 w-40 text-xs bg-input/40 border-glass-border shrink-0">
+                        <SelectTrigger
+                          aria-label={`Partition for ${r.sourceName}`}
+                          className="h-8 w-40 text-xs bg-input/40 border-glass-border shrink-0"
+                        >
                           <SelectValue placeholder="Pick partition" />
                         </SelectTrigger>
                         <SelectContent>
@@ -460,5 +556,40 @@ export function EcasImportDialog({
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Folio · units · NAV, then cost and gain when the statement printed a cost value. */
+function SchemeDetails({ scheme }: { scheme: MfScheme }) {
+  const gain = scheme.costValue !== undefined ? scheme.marketValue - scheme.costValue : null;
+  const gainPct = gain !== null && scheme.costValue ? (gain / scheme.costValue) * 100 : null;
+  return (
+    <div className="text-[11px] text-muted-foreground space-y-0.5 mt-0.5">
+      <p className="truncate">
+        {scheme.folio && <>Folio {scheme.folio} · </>}
+        <Sensitive>{unitsFmt.format(scheme.units)}</Sensitive> units
+        {scheme.nav !== undefined && <> · NAV ₹{navFmt.format(scheme.nav)}</>}
+        {scheme.isin && <> · {scheme.isin}</>}
+      </p>
+      {gain !== null && scheme.costValue !== undefined && (
+        <p>
+          Cost <Sensitive>{inr(scheme.costValue)}</Sensitive> ·{" "}
+          <span className={gain >= 0 ? EMERALD : ROSE}>
+            Gain{" "}
+            <Sensitive>
+              {gain >= 0 ? "+" : "−"}
+              {inr(Math.abs(gain))}
+            </Sensitive>
+            {gainPct !== null && (
+              <>
+                {" "}
+                ({gainPct >= 0 ? "+" : "−"}
+                {Math.abs(gainPct).toFixed(1)}%)
+              </>
+            )}
+          </span>
+        </p>
+      )}
+    </div>
   );
 }

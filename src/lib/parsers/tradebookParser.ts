@@ -224,6 +224,114 @@ function mappingFromHeaderRow(row: string[]): TradeColumnMapping | null {
   return { symbol, date, side, quantity, price, executionId, chargeColumns, executionTime };
 }
 
+// ─── Manual mapping ──────────────────────────────────────────────────────────
+/** The manual mapper's column picks — an index per field, undefined when not chosen. */
+export type ManualTradeColumns = {
+  symbol?: number;
+  date?: number;
+  side?: number;
+  quantity?: number;
+  price?: number;
+  executionId?: number;
+  chargeColumns?: number[];
+  executionTime?: number;
+};
+
+/**
+ * Best-guess picks to pre-fill the manual mapper, using the same synonym
+ * lists as auto-detection but matching each field on its own — a header that
+ * missed ONE required column still pre-fills the other four, plus the
+ * optional trade id / charges / execution time columns, instead of starting
+ * blank (and silently dropping those three, which dedup, net P&L and
+ * same-day ordering depend on).
+ */
+export function suggestTradeColumns(headers: string[]): ManualTradeColumns {
+  const normalized = headers.map(normalizeHeader);
+  const taken = new Set<number>();
+  const pick = (synonyms: string[], traps?: RegExp) => {
+    const idx = findColumn(normalized, synonyms, traps);
+    if (idx === undefined || taken.has(idx)) return undefined;
+    taken.add(idx);
+    return idx;
+  };
+  const symbol = pick(SYMBOL_HEADERS, SYMBOL_HEADER_TRAPS);
+  const date = pick(DATE_HEADERS);
+  const side = pick(SIDE_HEADERS);
+  const quantity = pick(QUANTITY_HEADERS);
+  const price = pick(PRICE_HEADERS);
+  const executionId = pick(TRADE_ID_HEADERS);
+  const executionTime = pick(EXECUTION_TIME_HEADERS);
+  const total = pick(TOTAL_CHARGES_HEADERS);
+  const chargeColumns =
+    total !== undefined
+      ? [total]
+      : ITEMIZED_CHARGE_HEADERS.map((h) => normalized.findIndex((n) => n === h)).filter(
+          (idx) => idx >= 0 && !taken.has(idx),
+        );
+  return {
+    symbol,
+    date,
+    side,
+    quantity,
+    price,
+    executionId,
+    executionTime,
+    chargeColumns: chargeColumns.length > 0 ? chargeColumns : undefined,
+  };
+}
+
+export type ManualMappingResult =
+  | { ok: true; mapping: TradeColumnMapping }
+  | { ok: false; reason: string };
+
+/**
+ * Turn the manual mapper's picks into a TradeColumnMapping for
+ * applyTradeMapping. The five core columns are required and distinct; the
+ * optional ones must not reuse a core column or each other — a price column
+ * also picked as "charges" would quietly subtract the price from every P&L.
+ */
+export function buildManualTradeMapping(cols: ManualTradeColumns): ManualMappingResult {
+  const { symbol, date, side, quantity, price } = cols;
+  if (
+    symbol === undefined ||
+    date === undefined ||
+    side === undefined ||
+    quantity === undefined ||
+    price === undefined
+  ) {
+    return { ok: false, reason: "Map the Symbol, Date, Buy/Sell, Quantity and Price columns first" };
+  }
+  const core = [symbol, date, side, quantity, price];
+  if (new Set(core).size !== core.length) {
+    return { ok: false, reason: "Symbol, Date, Buy/Sell, Quantity and Price each need their own column" };
+  }
+  const chargeColumns = [...new Set(cols.chargeColumns ?? [])];
+  const optional = [
+    ...(cols.executionId !== undefined ? [cols.executionId] : []),
+    ...(cols.executionTime !== undefined ? [cols.executionTime] : []),
+    ...chargeColumns,
+  ];
+  if (optional.some((idx) => core.includes(idx))) {
+    return { ok: false, reason: "Order ID, Charges and Execution time can't reuse one of the five main columns" };
+  }
+  if (new Set(optional).size !== optional.length) {
+    return { ok: false, reason: "Order ID, Charges and Execution time need different columns" };
+  }
+  return {
+    ok: true,
+    mapping: {
+      symbol,
+      date,
+      side,
+      quantity,
+      price,
+      executionId: cols.executionId,
+      chargeColumns: chargeColumns.length > 0 ? chargeColumns : undefined,
+      executionTime: cols.executionTime,
+    },
+  };
+}
+
 // ─── Symbol cleaning ─────────────────────────────────────────────────────────
 /** Real NSE/BSE tickers never run this long — a defensive cap against a malformed CSV cell. */
 const MAX_TICKER_LEN = 24;

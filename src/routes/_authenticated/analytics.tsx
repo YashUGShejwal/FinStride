@@ -264,8 +264,8 @@ function AnalyticsPage() {
 
   // Deep-link intents, each cleared after use so refresh/back doesn't
   // re-trigger: ?action=add-snapshot (palette) opens the snapshot dialog;
-  // ?action=import (ImportHub hand-off, palette "Import eCAS") opens the eCAS
-  // importer with the hub's PDF attached when there is one.
+  // ?action=import (ImportHub hand-off, palette "Import eCAS / MF CAS") opens
+  // the CAS importer with the hub's PDF attached when there is one.
   const { action } = Route.useSearch();
   const nav = useNavigate({ from: Route.fullPath });
   useEffect(() => {
@@ -468,7 +468,7 @@ function AnalyticsPage() {
             variant="outline"
             className="border-glass-border gap-2 h-10 hover:border-primary/40"
           >
-            <FileLock2 className="size-4" /> Import eCAS PDF
+            <FileLock2 className="size-4" /> Import eCAS / MF CAS
           </Button>
           <Button
             onClick={() => setAddSnapshotOpen(true)}

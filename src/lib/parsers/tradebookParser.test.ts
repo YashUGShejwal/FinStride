@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   applyTradeMapping,
+  buildManualTradeMapping,
   cleanTicker,
   parseTradebookCsv,
   parseTradebookGrid,
+  suggestTradeColumns,
   type TradeParseResult,
 } from "./tradebookParser";
 import { csvTextToGrid } from "./grid";
@@ -194,6 +196,68 @@ describe("applyTradeMapping (manual mapping path)", () => {
       charges: 0,
     });
     expect(skippedRows).toBe(1);
+  });
+
+  // A header auto-detection can't read ("Scrip" isn't a symbol synonym), so
+  // the user maps it by hand — including the optional id, charges and time.
+  const MANUAL_GRID = [
+    ["Scrip", "Day", "B/S", "Qty", "Rate", "Order No", "Brokerage", "GST", "Order Time"],
+    ["AAA", "2026-04-01", "S", "5", "110.00", "9000000000000000002", "20.00", "3.60", "14:05:42"],
+    ["AAA", "2026-04-01", "B", "5", "100.00", "9000000000000000001", "20.00", "3.60", "09:20:11"],
+  ];
+
+  it("needs manual mapping for that header in the first place", () => {
+    expect(parseTradebookGrid(MANUAL_GRID).status).toBe("needs-mapping");
+  });
+
+  it("preserves the order/trade id, summed charges and execution time from a manual mapping", () => {
+    const built = buildManualTradeMapping({
+      symbol: 0,
+      date: 1,
+      side: 2,
+      quantity: 3,
+      price: 4,
+      executionId: 5,
+      chargeColumns: [6, 7],
+      executionTime: 8,
+    });
+    if (!built.ok) throw new Error(built.reason);
+    const { rows } = applyTradeMapping(MANUAL_GRID, 0, built.mapping);
+    expect(rows.map((r) => [r.side, r.executionId, r.charges, r.dateISO])).toEqual([
+      ["sell", "9000000000000000002", 23.6, "2026-04-01T14:05:42.000Z"],
+      ["buy", "9000000000000000001", 23.6, "2026-04-01T09:20:11.000Z"],
+    ]);
+    // Same-day fills now sort buy-then-sell by time — what FIFO reconciliation relies on.
+    const ordered = [...rows].sort((a, b) => a.dateISO.localeCompare(b.dateISO));
+    expect(ordered.map((r) => r.side)).toEqual(["buy", "sell"]);
+  });
+
+  it("pre-fills the mapper from the header, optional columns included", () => {
+    expect(suggestTradeColumns(MANUAL_GRID[0])).toEqual({
+      symbol: undefined,
+      date: undefined,
+      side: undefined,
+      quantity: 3,
+      price: 4,
+      executionId: 5,
+      executionTime: 8,
+      chargeColumns: [6, 7],
+    });
+    expect(
+      suggestTradeColumns(["Symbol", "Date", "Side", "Qty", "Price", "Order ID", "Charges"]),
+    ).toMatchObject({ symbol: 0, date: 1, side: 2, quantity: 3, price: 4, executionId: 5, chargeColumns: [6] });
+  });
+
+  it("rejects missing, shared or clashing column picks", () => {
+    const core = { symbol: 0, date: 1, side: 2, quantity: 3, price: 4 };
+    expect(buildManualTradeMapping({ ...core, price: undefined }).ok).toBe(false);
+    expect(buildManualTradeMapping({ ...core, price: 3 }).ok).toBe(false);
+    expect(buildManualTradeMapping({ ...core, chargeColumns: [4] }).ok).toBe(false);
+    expect(buildManualTradeMapping({ ...core, executionId: 5, executionTime: 5 }).ok).toBe(false);
+    expect(buildManualTradeMapping({ ...core, chargeColumns: [6, 6] })).toEqual({
+      ok: true,
+      mapping: { ...core, executionId: undefined, chargeColumns: [6], executionTime: undefined },
+    });
   });
 });
 
