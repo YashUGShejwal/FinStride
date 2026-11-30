@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { detectStatementDate, extractBrokerHoldings, extractMutualFundTotal } from "./ecasText";
+import {
+  detectStatementDate,
+  extractBrokerHoldings,
+  extractMutualFundTotal,
+  matchBrokerAlias,
+} from "./ecasText";
 
 // Synthetic statement text only — shaped like lines pdf.js extracts from a
 // CDSL/NSDL eCAS, with made-up ids and values.
@@ -78,6 +83,28 @@ describe("extractBrokerHoldings", () => {
 
   it("ignores a broker mention with no value nearby", () => {
     expect(extractBrokerHoldings(["Zerodha is a SEBI registered stock broker"])).toEqual([]);
+  });
+
+  it("doesn't read 'Dhanlaxmi' as the Dhan broker (regression: substring alias match)", () => {
+    expect(
+      extractBrokerHoldings(["Bank Account: DHANLAXMI BANK LTD", "Total Value 50,000.00"]),
+    ).toEqual([]);
+  });
+});
+
+describe("matchBrokerAlias", () => {
+  it("matches aliases only as whole words", () => {
+    expect(matchBrokerAlias("Dhanlaxmi Bank")).toBeNull();
+    expect(matchBrokerAlias("DHAN (RAISE FINANCIAL SERVICES)")).toBe("Dhan");
+    expect(matchBrokerAlias("Demat with Dhan")).toBe("Dhan");
+    expect(matchBrokerAlias("Grower Mutual Fund")).toBeNull();
+  });
+
+  it("keeps multi-word and legal-entity aliases working", () => {
+    expect(matchBrokerAlias("ANGEL  ONE LIMITED")).toBe("Angel One");
+    expect(matchBrokerAlias("HDFC SEC LTD")).toBe("HDFC Securities");
+    expect(matchBrokerAlias("HDFC Securities Ltd")).toBe("HDFC Securities");
+    expect(matchBrokerAlias("RKSV Securities")).toBe("Upstox");
   });
 });
 

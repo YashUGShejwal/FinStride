@@ -1,5 +1,6 @@
 /**
- * Client-side CDSL/NSDL eCAS (Consolidated Account Statement) PDF parser.
+ * Client-side CAS (Consolidated Account Statement) PDF parser — CDSL/NSDL
+ * eCAS and CAMS/KFintech mutual fund CAS.
  *
  * Everything runs in the browser: the PDF bytes and the user's password never
  * leave the device — pdf.js decrypts and extracts text entirely in-memory
@@ -20,10 +21,11 @@
  * never silently drops money it found evidence of — an unrecognized source
  * still surfaces as a row with whatever label was nearby.
  *
- * The text heuristics themselves (statement date, broker holdings, MF total)
- * live in ./ecasText.ts — pdf.js-free so they're unit-testable — and are
- * re-exported from here so existing imports keep working. This module only
- * owns PDF decryption + text extraction.
+ * The text heuristics themselves live in pdf.js-free modules so they're
+ * unit-testable: ./ecasText.ts (statement kind, date, broker holdings, MF
+ * total), ./camsCasText.ts (CAMS/KFintech per-scheme rows) and
+ * ./casAnalysis.ts (which of the two a statement gets). This module only owns
+ * PDF decryption + text extraction.
  */
 
 import pdfjsWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
@@ -33,28 +35,28 @@ import {
   PasswordResponses,
   type PDFDocumentProxy,
 } from "pdfjs-dist";
-import {
-  detectStatementDate,
-  extractBrokerHoldings,
-  extractMutualFundTotal,
-  type EcasHolding,
-} from "./ecasText";
+import { analyzeCasLines, type CasAnalysis } from "./casAnalysis";
 
 export {
   detectStatementDate,
+  detectStatementKind,
   extractBrokerHoldings,
   extractMutualFundTotal,
   type EcasHolding,
   type EcasHoldingCategory,
+  type StatementKind,
 } from "./ecasText";
+export type { MfScheme } from "./camsCasText";
 
 GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
 // ─── Result shapes ───────────────────────────────────────────────────────────
-/** Matches the requested public shape exactly — the success payload. */
-export type EcasParseResult = {
-  statementDate: string;
-  holdings: EcasHolding[];
+/**
+ * The success payload: which kind of statement it was (CDSL/NSDL eCAS or
+ * CAMS/KFintech MF CAS), its date, and either broker holdings (eCAS) or
+ * per-scheme rows (MF CAS) — see ./casAnalysis.ts.
+ */
+export type EcasParseResult = CasAnalysis & {
   rawTextPreview?: string;
 };
 
@@ -123,7 +125,7 @@ export async function parseEcasPdf(data: ArrayBuffer, password: string): Promise
       }
       return {
         status: "error",
-        reason: "Couldn't read this PDF — it may be corrupted or not a real eCAS statement.",
+        reason: "Couldn't read this PDF — it may be corrupted or not a CAS statement.",
       };
     }
 
@@ -131,14 +133,9 @@ export async function parseEcasPdf(data: ArrayBuffer, password: string): Promise
     if (lines.length === 0) {
       return { status: "error", reason: "No readable text found in this PDF." };
     }
-    const holdings = extractBrokerHoldings(lines);
-    const mf = extractMutualFundTotal(lines);
-    if (mf) holdings.push(mf);
-
     return {
       status: "ok",
-      statementDate: detectStatementDate(lines),
-      holdings,
+      ...analyzeCasLines(lines),
       rawTextPreview: lines.join("\n").slice(0, 2000),
     };
   } catch {
