@@ -64,10 +64,17 @@ import { useStore, type BrokerPartition, type PartitionId, type Trade } from "@/
 import { FNO_REGEX, decodeFnoSymbol, type FnoContractInfo } from "@/lib/blueprintRules";
 import {
   applyTradeMapping,
-  parseTradebookCsv,
+  parseTradebookGrid,
   type ParsedTradeRow,
   type TradeColumnMapping,
 } from "@/lib/parsers/tradebookParser";
+import {
+  classifyImportFile,
+  LEGACY_XLS_REASON,
+  pickBestSheet,
+  readImportSheets,
+  SPREADSHEET_ACCEPT,
+} from "@/lib/importers/readImportFile";
 import { inr, fmtDate } from "@/lib/format";
 import { Sensitive } from "@/components/Sensitive";
 import { Button } from "@/components/ui/button";
@@ -223,6 +230,8 @@ export function TradeImportModal({
 
   const [step, setStep] = useState<Step>("drop");
   const [fileName, setFileName] = useState("");
+  /** Workbook sheet the rows came from (an .xlsx import), shown beside the file name. */
+  const [sheetName, setSheetName] = useState<string | null>(null);
   const [partition, setPartition] = useState<PartitionId>(defaultPartition);
   const [dragging, setDragging] = useState(false);
   const [staged, setStaged] = useState<StagedTradeRow[]>([]);
@@ -243,6 +252,7 @@ export function TradeImportModal({
   const resetAll = () => {
     setStep("drop");
     setFileName("");
+    setSheetName(null);
     // Re-derive rather than leave whatever the user picked for the PREVIOUS
     // import — this modal is never unmounted between opens (only `open`
     // toggles), so without this an unrelated later import would silently
@@ -518,8 +528,9 @@ export function TradeImportModal({
   // ── File intake ────────────────────────────────────────────────────────────
   const handleFile = async (file: File | undefined | null) => {
     if (!file) return;
-    if (!/\.(csv|txt)$/i.test(file.name) && !file.type.includes("csv") && !file.type.includes("text")) {
-      toast.error("That doesn't look like a CSV file");
+    const kind = classifyImportFile(file);
+    if (kind !== "csv" && kind !== "xlsx") {
+      toast.error(kind === "xls" ? LEGACY_XLS_REASON : "That doesn't look like a CSV or Excel (.xlsx) file");
       return;
     }
     if (!partition) {
@@ -527,14 +538,16 @@ export function TradeImportModal({
       return;
     }
     setFileName(file.name);
-    let text: string;
-    try {
-      text = await file.text();
-    } catch {
-      toast.error("Couldn't read the file");
+    setSheetName(null);
+    // CSV → one grid; .xlsx → one grid per sheet (reader lazily imported).
+    // The sheet the tradebook parser reads best wins.
+    const read = await readImportSheets(file);
+    if (read.status === "error") {
+      toast.error(read.reason);
       return;
     }
-    const result = parseTradebookCsv(text);
+    const { result, sheet } = pickBestSheet(read.sheets, parseTradebookGrid);
+    setSheetName(sheet);
     if (result.status === "error") {
       toast.error(result.reason);
       return;
@@ -824,7 +837,7 @@ export function TradeImportModal({
               <UploadCloud className={`size-9 ${dragging ? "text-primary" : "text-muted-foreground"}`} />
               <div className="text-center">
                 <p className="text-sm font-medium">
-                  {dragging ? "Drop it here" : "Drag & drop your tradebook CSV"}
+                  {dragging ? "Drop it here" : "Drag & drop your tradebook (CSV or .xlsx)"}
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
                   or click to browse — from Zerodha, Groww, Dhan, or another broker export
@@ -834,7 +847,7 @@ export function TradeImportModal({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".csv,.txt,text/csv,text/plain"
+              accept={SPREADSHEET_ACCEPT}
               className="hidden"
               onChange={(e) => {
                 void handleFile(e.target.files?.[0]);
@@ -909,8 +922,11 @@ export function TradeImportModal({
                 {(skippedRows > 0 || fnoSkipped > 0) && (
                   <SummaryStat label="Skipped" value={String(skippedRows + fnoSkipped)} tone={AMBER} />
                 )}
-                <span className="text-muted-foreground ml-auto truncate max-w-[14rem]" title={fileName}>
-                  {fileName}
+                <span
+                  className="text-muted-foreground ml-auto truncate max-w-[14rem]"
+                  title={sheetName ? `${fileName} · sheet "${sheetName}"` : fileName}
+                >
+                  {sheetName ? `${fileName} · ${sheetName}` : fileName}
                 </span>
               </div>
               {!enableFnoTracking && fnoSkipped > 0 && (

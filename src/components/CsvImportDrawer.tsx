@@ -7,9 +7,10 @@
  *   C "review" — staging grid: search/filter, bulk actions, per-row category
  *                edit, duplicate flags, then one atomic addTransactions().
  *
- * Everything is processed in memory on this device — the file is read with
- * File.text() and never uploaded anywhere (the only network write is the
- * app's own ledger sync, same as manual entry).
+ * Everything is processed in memory on this device — a CSV is read with
+ * File.text(), an .xlsx with the lazily-loaded read-excel-file reader (see
+ * src/lib/importers/readImportFile.ts) — and never uploaded anywhere (the
+ * only network write is the app's own ledger sync, same as manual entry).
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -22,10 +23,17 @@ import { useStore, type PaymentMode, type Transaction, type TxType } from "@/lib
 import {
   applyMapping,
   categorizeNarration,
-  parseStatementCsv,
+  parseStatementGrid,
   type ColumnMapping,
   type ParsedStatementRow,
 } from "@/lib/parsers/csvStatementParser";
+import {
+  classifyImportFile,
+  LEGACY_XLS_REASON,
+  pickBestSheet,
+  readImportSheets,
+  SPREADSHEET_ACCEPT,
+} from "@/lib/importers/readImportFile";
 import { inr, fmtDate } from "@/lib/format";
 import { Sensitive } from "@/components/Sensitive";
 import { Button } from "@/components/ui/button";
@@ -122,6 +130,8 @@ export function CsvImportDrawer({
 
   const [step, setStep] = useState<Step>("drop");
   const [fileName, setFileName] = useState("");
+  /** Workbook sheet the rows came from (an .xlsx import), shown beside the file name. */
+  const [sheetName, setSheetName] = useState<string | null>(null);
   // Statements come from banks/cards, so default the target to the first
   // bank-type account; anything is still pickable.
   const [accountId, setAccountId] = useState<PaymentMode>(
@@ -163,6 +173,7 @@ export function CsvImportDrawer({
   const resetAll = () => {
     setStep("drop");
     setFileName("");
+    setSheetName(null);
     setStaged([]);
     setSkippedRows(0);
     setMapCtx(null);
@@ -231,19 +242,22 @@ export function CsvImportDrawer({
   // ── File intake ────────────────────────────────────────────────────────────
   const handleFile = async (file: File | undefined | null) => {
     if (!file) return;
-    if (!/\.(csv|txt)$/i.test(file.name) && !file.type.includes("csv") && !file.type.includes("text")) {
-      toast.error("That doesn't look like a CSV file");
+    const kind = classifyImportFile(file);
+    if (kind !== "csv" && kind !== "xlsx") {
+      toast.error(kind === "xls" ? LEGACY_XLS_REASON : "That doesn't look like a CSV or Excel (.xlsx) file");
       return;
     }
     setFileName(file.name);
-    let text: string;
-    try {
-      text = await file.text();
-    } catch {
-      toast.error("Couldn't read the file");
+    setSheetName(null);
+    // CSV → one grid; .xlsx → one grid per sheet (reader lazily imported).
+    // The sheet the statement parser reads best wins.
+    const read = await readImportSheets(file);
+    if (read.status === "error") {
+      toast.error(read.reason);
       return;
     }
-    const result = parseStatementCsv(text);
+    const { result, sheet } = pickBestSheet(read.sheets, parseStatementGrid);
+    setSheetName(sheet);
     if (result.status === "error") {
       toast.error(result.reason);
       return;
@@ -488,7 +502,7 @@ export function CsvImportDrawer({
               <UploadCloud className={`size-10 ${dragging ? "text-primary" : "text-muted-foreground"}`} />
               <div className="text-center">
                 <p className="text-sm font-medium">
-                  {dragging ? "Drop it here" : "Drag & drop your CSV statement"}
+                  {dragging ? "Drop it here" : "Drag & drop your statement (CSV or .xlsx)"}
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
                   or click to browse · HDFC, ICICI, SBI, Axis & most Indian bank/card exports
@@ -498,7 +512,7 @@ export function CsvImportDrawer({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".csv,.txt,text/csv,text/plain"
+              accept={SPREADSHEET_ACCEPT}
               className="hidden"
               onChange={(e) => {
                 void handleFile(e.target.files?.[0]);
@@ -630,8 +644,11 @@ export function CsvImportDrawer({
                 {skippedRows > 0 && (
                   <SummaryStat label="Skipped lines" value={String(skippedRows)} />
                 )}
-                <span className="text-muted-foreground ml-auto truncate max-w-[16rem]" title={fileName}>
-                  {fileName} → {accountLabel(accountId)}
+                <span
+                  className="text-muted-foreground ml-auto truncate max-w-[16rem]"
+                  title={sheetName ? `${fileName} · sheet "${sheetName}"` : fileName}
+                >
+                  {sheetName ? `${fileName} · ${sheetName}` : fileName} → {accountLabel(accountId)}
                 </span>
               </div>
 
