@@ -5,8 +5,10 @@
  * grid parsers over the file and lets their results decide, so detection can
  * never disagree with what the destination importer will actually do.
  *
- *   - PDF (extension, MIME, or a "%PDF-" signature)  → eCAS importer. An
- *     encrypted eCAS can't be read before the password, so no deeper check.
+ *   - PDF (extension, MIME, or a "%PDF-" signature)  → CAS importer (CDSL/NSDL
+ *     eCAS or CAMS/KFintech MF CAS). An encrypted CAS can't be read before
+ *     the password, so no deeper check — the importer tells the two apart
+ *     after decrypting.
  *   - CSV / TXT / XLSX:
  *       tradebook parser "ok" → tradebook. Checked FIRST: it requires
  *         quantity + side + price columns, which bank statements never carry,
@@ -33,7 +35,7 @@ export type ImportKind = "tradebook" | "statement" | "ecas";
 export const IMPORT_DESTINATIONS = {
   tradebook: { route: "/swing", hub: "Swing Desk", label: "Broker tradebook" },
   statement: { route: "/cashflow", hub: "Cash Flow", label: "Bank / card statement" },
-  ecas: { route: "/analytics", hub: "Portfolio", label: "eCAS statement (PDF)" },
+  ecas: { route: "/analytics", hub: "Portfolio", label: "eCAS / MF CAS statement (PDF)" },
 } as const satisfies Record<ImportKind, { route: string; hub: string; label: string }>;
 
 export type DetectionResult =
@@ -68,7 +70,8 @@ export async function detectImport(file: File): Promise<DetectionResult> {
       format: "pdf",
       sheet: null,
       rowCount: null,
-      reason: "PDF statement — opens in the eCAS importer, which decrypts it with your password.",
+      reason:
+        "PDF statement — a CDSL/NSDL eCAS or a CAMS/KFintech MF CAS. Opens in the CAS importer, which decrypts it with your password and works out which one it is.",
     };
   }
   if (fileKind === "xls") return { kind: "unsupported", reason: LEGACY_XLS_REASON };

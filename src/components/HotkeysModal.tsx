@@ -32,7 +32,7 @@ export function HotkeysModal({
         { keys: ["N"], label: "New transaction" },
         { keys: ["T"], label: "New swing trade" },
         { keys: ["S"], label: "New portfolio snapshot" },
-        { keys: ["I"], label: "Import a file (tradebook, statement, eCAS)" },
+        { keys: ["I"], label: "Import a file (tradebook, statement, eCAS / MF CAS)" },
       ],
     },
   ];

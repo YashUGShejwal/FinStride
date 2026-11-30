@@ -56,7 +56,7 @@ const KIND_ICON: Record<ImportKind, LucideIcon> = {
 
 const AMBER = "text-[oklch(0.82_0.13_80)]";
 
-/** Which kinds the user may pick for a detected file — a PDF can only be an eCAS; a sheet can't be one. */
+/** Which kinds the user may pick for a detected file — a PDF can only be a CAS (eCAS or MF CAS); a sheet can't be one. */
 function choicesFor(d: DetectionResult): ImportKind[] {
   if (d.kind === "unsupported") return [];
   if (d.kind === "ecas") return ["ecas"];
@@ -143,8 +143,9 @@ export function ImportHub({
             <FileUp className="size-4 text-primary" /> Import a file
           </DialogTitle>
           <DialogDescription>
-            Drop a broker tradebook, a bank or card statement, or an eCAS PDF — FinStride works out
-            what it is and opens the right importer with it.
+            Drop a broker tradebook, a bank or card statement, or a CAS PDF (CDSL/NSDL eCAS or
+            CAMS/KFintech MF CAS) — FinStride works out what it is and opens the right importer
+            with it.
           </DialogDescription>
         </DialogHeader>
 
@@ -155,7 +156,7 @@ export function ImportHub({
             accept={HUB_ACCEPT}
             onFile={(f) => void handleFile(f)}
             title="Drag & drop any statement or export"
-            hint="CSV or Excel (.xlsx) tradebooks and bank statements · CDSL/NSDL eCAS PDFs"
+            hint="CSV or Excel (.xlsx) tradebooks and bank statements · CDSL/NSDL eCAS & CAMS/KFintech MF CAS PDFs"
             readyFile={file}
             readyHint="Click or drop to choose a different file"
             disabled={isSandboxMode}
