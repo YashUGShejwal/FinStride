@@ -35,8 +35,8 @@
  * (sell-then-buy).
  */
 
-import Papa from "papaparse";
 import { normalizeStatementDate, parseStatementAmount } from "./csvStatementParser";
+import { csvTextToGrid } from "./grid";
 
 // ─── Result shapes ───────────────────────────────────────────────────────────
 export type TradeSide = "buy" | "sell";
@@ -394,10 +394,16 @@ function guessHeaderRow(grid: string[][]): number {
  * every failure mode is a typed result the modal can render.
  */
 export function parseTradebookCsv(csvText: string): TradeParseResult {
-  const parsed = Papa.parse<string[]>(csvText, { skipEmptyLines: "greedy" });
-  const grid = (parsed.data ?? []).filter((r): r is string[] => Array.isArray(r));
+  return parseTradebookGrid(csvTextToGrid(csvText));
+}
+
+/**
+ * Same pipeline as parseTradebookCsv, starting from an already-split grid
+ * (a CSV via csvTextToGrid, or one sheet of an .xlsx workbook).
+ */
+export function parseTradebookGrid(grid: string[][]): TradeParseResult {
   if (grid.length === 0) {
-    return { status: "error", reason: "The file is empty or isn't a readable CSV." };
+    return { status: "error", reason: "The file is empty or has no readable rows." };
   }
 
   // Evaluate every candidate header row in the scan window and take the

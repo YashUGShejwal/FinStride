@@ -27,7 +27,7 @@
 | Lint/format | ESLint flat config + `typescript-eslint` + Prettier-as-ESLint-rule, `noUnusedLocals`/`noUnusedParameters` relaxed | `next lint` (ESLint 8, `eslint-config-next`), no Prettier integration |
 | Scaffolding origin | Lovable.dev TanStack Start template (`.lovable/project.json`) | Bolt.new `nextjs-shadcn` template (`.bolt/config.json`) |
 | Package manager | bun (`bun.lock`, `bunfig.toml`) — a stray `package-lock.json` also exists in the repo | npm (`package-lock.json`) |
-| Tests | None in either repo — no test framework dependency, no test files. |
+| Tests | FinStride: Vitest (`npm test`, node environment, co-located `*.test.ts`) — `src/lib/projectionEngine.test.ts` plus the importer suites in `src/lib/parsers/` and `src/lib/importers/` (synthetic broker/bank fixtures, in-memory `.xlsx` workbooks via the `write-excel-file` dev dependency). FinFusion: none. |
 
 **Architectural pattern summary:** FinStride is a **client-heavy SPA with no backend** — TanStack Start's server layer is used exclusively for SSR/error-hardening, not for data APIs; all financial data lives in browser `localStorage`, decoupled from the mock auth user. FinFusion is a **traditional two-tier web app** — a Next.js API layer backed by JSON-file storage on the server, consumed by a single client page with manual `fetch`-based data loading. Both apps are **single-user by construction**, but for different reasons: FinStride because localStorage isn't namespaced by user id; FinFusion because it has no user/auth concept whatsoever and one shared JSON file serves all requests.
 
@@ -305,6 +305,11 @@ export const BLUEPRINT = {
 - No pagination anywhere — every list renders its full lifetime history.
 - No edit-in-place for transactions, trades, or snapshots in either app — only add + delete.
 - No soft-delete or audit trail. FinFusion delays the actual delete 5s (recoverable via Undo toast); FinStride deletes are immediate and final with no recovery path after the toast disappears.
-- No CSV/broker-statement import — both tools are 100% manual data entry.
+- FinFusion has no file import at all (100% manual entry). **FinStride now imports** (Track 3 / Track 6, all parsed on-device):
+  - **Universal entry:** `src/components/ImportHub.tsx` — header button, `I` hotkey, command palette. `src/lib/importers/detect.ts` classifies a dropped file by running the existing parsers, then hands the `File` (`src/lib/importers/handoff.ts`) to the owning hub via `?action=import`.
+  - **Broker tradebooks** (CSV/XLSX: Zerodha, Groww, Dhan + fuzzy generic) → `/swing` `TradeImportModal` — 4-pass FIFO reconciliation, execution-id dedup, per-fill charges (`src/lib/parsers/tradebookParser.ts`).
+  - **Bank/card statements** (CSV/XLSX: HDFC, ICICI, SBI + generic) → `/cashflow` `CsvImportDrawer` — count-aware dedup, narration categorization (`src/lib/parsers/csvStatementParser.ts`).
+  - **CDSL/NSDL eCAS PDFs** → `/analytics` `EcasImportDialog` — password unlock via lazily-loaded pdf.js, holdings → portfolio snapshots (`src/lib/parsers/ecasParser.ts` + `ecasText.ts`).
+  - **.xlsx** is read by `read-excel-file` (pinned; `/universal` entry) — only ever via dynamic `import()` in `src/lib/importers/readImportFile.ts` → `xlsxReader.ts`. Legacy `.xls` is rejected with a re-save hint. Not yet supported: CAMS/KFintech MF CAS, contract-note PDFs, import history/undo.
 - No automated price/NAV/quote fetching — every "current value" in both apps is a manually typed snapshot.
 - FinStride's **Grind Deck** and **Pending-obligations** features have no corresponding table in the existing Supabase migration plan (`db.ts`) at all — porting to a real backend as currently scoped would leave those two modules with nowhere to persist without additional schema design.

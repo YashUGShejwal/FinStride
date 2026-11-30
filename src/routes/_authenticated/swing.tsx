@@ -6,6 +6,7 @@ import {
   Wallet, Pencil, FileSpreadsheet,
 } from "lucide-react";
 import { TradeImportModal } from "@/components/TradeImportModal";
+import { takeImportFile } from "@/lib/importers/handoff";
 import { EditTradeModal } from "@/components/EditTradeModal";
 import { PnlHeatmap } from "@/components/PnlHeatmap";
 import {
@@ -26,11 +27,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 
-type SwingSearch = { action?: "add" };
+type SwingSearch = { action?: "add" | "import" };
 
 export const Route = createFileRoute("/_authenticated/swing")({
   validateSearch: (search: Record<string, unknown>): SwingSearch => ({
-    action: search.action === "add" ? "add" : undefined,
+    action: search.action === "add" || search.action === "import" ? search.action : undefined,
   }),
   component: SwingPage,
 });
@@ -256,6 +257,8 @@ function SwingPage() {
   // ── quick-log drawer + logged-trade ripple ───────────────────────────────
   const [formOpen, setFormOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  /** A file ImportHub auto-detected as a tradebook — attached to TradeImportModal on open. */
+  const [handoffFile, setHandoffFile] = useState<File | null>(null);
   const [editingTrade, setEditingTrade] = useState<Trade | null>(null);
   const positionsRipple = useGlowRipple();
 
@@ -275,13 +278,22 @@ function SwingPage() {
   const groupBy = effectiveDeskView === "equity" ? equityGroupBy : fnoGroupBy;
   const setGroupBy = effectiveDeskView === "equity" ? setEquityGroupBy : setFnoGroupBy;
 
-  // Deep-link intent (command palette "New Swing Trade", dashboard quick
-  // card): ?action=add expands the drawer, then the param self-clears.
+  // Deep-link intents, each self-clearing so refresh/back won't re-trigger:
+  //   ?action=add    (palette "New Swing Trade", dashboard quick card) expands the drawer;
+  //   ?action=import (ImportHub hand-off, palette "Import Tradebook") opens the
+  //                  importer, with the hub's detected file attached when there is one.
   const { action } = Route.useSearch();
   const nav = useNavigate({ from: Route.fullPath });
   useEffect(() => {
     if (action === "add") {
       setFormOpen(true);
+      void nav({ search: {}, replace: true });
+    } else if (action === "import") {
+      // takeImportFile is take-once — a StrictMode re-run gets null and must
+      // not overwrite the file the first run already set.
+      const file = takeImportFile("tradebook");
+      if (file) setHandoffFile(file);
+      setImportOpen(true);
       void nav({ search: {}, replace: true });
     }
   }, [action, nav]);
@@ -625,7 +637,14 @@ function SwingPage() {
       </QuickLogDrawer>
       )}
 
-      <TradeImportModal open={importOpen} onOpenChange={setImportOpen} />
+      <TradeImportModal
+        open={importOpen}
+        onOpenChange={(v) => {
+          setImportOpen(v);
+          if (!v) setHandoffFile(null);
+        }}
+        initialFile={handoffFile}
+      />
       <EditTradeModal
         trade={editingTrade}
         open={editingTrade !== null}
