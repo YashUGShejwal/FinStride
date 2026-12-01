@@ -8,6 +8,7 @@
  */
 
 import { useMemo, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import {
   Area,
   CartesianGrid,
@@ -19,7 +20,15 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { Gauge, Hourglass, Percent, Scale, TrendingDown, TrendingUp } from "lucide-react";
+import {
+  ArrowRight,
+  Gauge,
+  Hourglass,
+  Percent,
+  Scale,
+  TrendingDown,
+  TrendingUp,
+} from "lucide-react";
 import type { Verdict } from "@/lib/affordabilityEngine";
 import { financialYearOf, financialYearsFrom } from "@/lib/financialYear";
 import {
@@ -100,6 +109,13 @@ export default function TradeEdgePanel({ trades }: { trades: Trade[] }) {
               ))}
             </select>
           </label>
+          <Link
+            to="/analytics"
+            search={{ tab: "tax" }}
+            className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+          >
+            View FY Tax <ArrowRight className="size-3.5" />
+          </Link>
         </div>
       </div>
 
