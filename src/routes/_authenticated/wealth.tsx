@@ -1,8 +1,9 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { BarChart3, LineChart, Rocket } from "lucide-react";
+import { BarChart3, LifeBuoy, LineChart, Rocket } from "lucide-react";
 import { SCENARIO_CAGR, type Scenario } from "@/lib/projectionEngine";
 import { takeMilestoneDraft } from "@/lib/milestoneHandoff";
+import { useShellActions } from "@/lib/shellActions";
 import { useStore, type MilestoneInput } from "@/lib/store";
 import { inr } from "@/lib/format";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
@@ -40,6 +41,7 @@ function WealthPage() {
   const { monthlySip, stepUpPercent, expectedCagr, inflationRate, horizonYears, scenario, adjustForInflation } =
     projectionSettings;
   const [chartView, setChartView] = useState<ChartView>("trajectory");
+  const { openStressTest } = useShellActions();
 
   // ?action=add-milestone (decision-tool hand-off) opens the Add Milestone
   // dialog, pre-filled when a draft is waiting, then clears itself.
@@ -73,7 +75,16 @@ function WealthPage() {
             — projected {horizonYears} years out.
           </p>
         </div>
-        <Rocket className="size-8 text-primary/60 hidden md:block" />
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={openStressTest}
+            className="flex items-center gap-2 h-9 px-3 rounded-lg border border-glass-border text-sm text-muted-foreground hover:text-foreground hover:bg-white/5 transition-colors"
+          >
+            <LifeBuoy className="size-4" /> Stress Test
+          </button>
+          <Rocket className="size-8 text-primary/60 hidden md:block" />
+        </div>
       </header>
 
       {/* Scenario presets + quick parameter sliders */}

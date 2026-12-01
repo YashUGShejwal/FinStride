@@ -2,6 +2,7 @@ import { useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   LayoutDashboard, Wallet, TrendingUp, PieChart, Rocket, Settings, User,
   Plus, Camera, Download, Eye, EyeOff, HelpCircle, Sparkles, FileUp, FileSpreadsheet, FileLock2, Scale,
+  LifeBuoy,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
@@ -22,6 +23,7 @@ export function CommandPalette({
   onOpenTour,
   onOpenImport,
   onOpenAffordability,
+  onOpenStressTest,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -31,6 +33,8 @@ export function CommandPalette({
   onOpenImport: () => void;
   /** Opens the "Can I Afford This?" simulator — owned by the authenticated layout. */
   onOpenAffordability: () => void;
+  /** Opens the emergency-fund stress test — owned by the authenticated layout. */
+  onOpenStressTest: () => void;
 }) {
   const nav = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
@@ -129,6 +133,10 @@ export function CommandPalette({
           <CommandItem onSelect={() => run(onOpenAffordability)}>
             <Scale /> Can I Afford This? Simulator
             <CommandShortcut>A</CommandShortcut>
+          </CommandItem>
+          <CommandItem onSelect={() => run(onOpenStressTest)}>
+            <LifeBuoy /> Emergency Fund Zero-Income Stress Test
+            <CommandShortcut>E</CommandShortcut>
           </CommandItem>
           <CommandItem onSelect={() => run(onOpenImport)}>
             <FileUp /> Import a File…

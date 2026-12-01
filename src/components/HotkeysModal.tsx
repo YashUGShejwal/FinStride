@@ -37,7 +37,10 @@ export function HotkeysModal({
     },
     {
       heading: "Decision tools",
-      keys: [{ keys: ["A"], label: "Can I afford this? simulator" }],
+      keys: [
+        { keys: ["A"], label: "Can I afford this? simulator" },
+        { keys: ["E"], label: "Emergency fund stress test" },
+      ],
     },
   ];
 

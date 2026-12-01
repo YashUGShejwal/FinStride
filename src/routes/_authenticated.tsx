@@ -1,5 +1,5 @@
 import { createFileRoute, Link, Outlet, redirect, useNavigate, useRouterState } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
   Bell, Command as CommandIcon, Eye, EyeOff, FileUp, HelpCircle, LayoutDashboard, LogOut,
@@ -23,6 +23,12 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+
+// Lazy: the stress test's depletion chart pulls in Recharts, which no other
+// shell-level code needs — loading it eagerly would add it to every page.
+const EmergencyStressTestModal = lazy(() =>
+  import("@/components/EmergencyStressTestModal").then((m) => ({ default: m.EmergencyStressTestModal })),
+);
 
 export const Route = createFileRoute("/_authenticated")({
   beforeLoad: () => {
@@ -129,12 +135,19 @@ function WorkstationShell() {
   const [tourOpen, setTourOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [affordOpen, setAffordOpen] = useState(false);
+  const [stressOpen, setStressOpen] = useState(false);
+  // Mount the lazy stress test on first open, then keep it mounted so its
+  // close animation (and a quick re-open) don't re-suspend.
+  const [stressMounted, setStressMounted] = useState(false);
+  useEffect(() => {
+    if (stressOpen) setStressMounted(true);
+  }, [stressOpen]);
 
   // Global tools pages can open from their own buttons (see shellActions.ts).
   const shellActions = useMemo<ShellActions>(
     () => ({
       openAffordability: () => setAffordOpen(true),
-      openStressTest: () => {},
+      openStressTest: () => setStressOpen(true),
       openImportHub: () => setImportOpen(true),
     }),
     [],
@@ -150,7 +163,8 @@ function WorkstationShell() {
 
   // Global keyboard bindings — Cmd/Ctrl+K → palette, Cmd/Ctrl+Shift+P →
   // stealth, N/T/S → quick-log a transaction/trade/snapshot, I → import a
-  // file, A → "Can I afford this?", ? → this cheat sheet. Read through refs so the listener is attached exactly
+  // file, A → "Can I afford this?", E → emergency-fund stress test,
+  // ? → this cheat sheet. Read through refs so the listener is attached exactly
   // once: the store's context value (and nav's identity) can change on
   // renders this effect shouldn't re-subscribe for.
   const toggleStealthRef = useRef(toggleStealthMode);
@@ -229,6 +243,9 @@ function WorkstationShell() {
       } else if (key === "a") {
         e.preventDefault();
         setAffordOpen(true);
+      } else if (key === "e") {
+        e.preventDefault();
+        setStressOpen(true);
       } else if (key === "?") {
         e.preventDefault();
         setHotkeysOpen(true);
@@ -416,10 +433,16 @@ function WorkstationShell() {
         onOpenTour={() => setTourOpen(true)}
         onOpenImport={() => setImportOpen(true)}
         onOpenAffordability={() => setAffordOpen(true)}
+        onOpenStressTest={() => setStressOpen(true)}
       />
       <HotkeysModal open={hotkeysOpen} onOpenChange={setHotkeysOpen} />
       <ImportHub open={importOpen} onOpenChange={setImportOpen} />
       <AffordabilitySimulatorModal open={affordOpen} onOpenChange={setAffordOpen} />
+      {stressMounted && (
+        <Suspense fallback={null}>
+          <EmergencyStressTestModal open={stressOpen} onOpenChange={setStressOpen} />
+        </Suspense>
+      )}
       <OnboardingWizard />
       <InteractiveTour open={tourOpen} onOpenChange={setTourOpen} />
     </div>
