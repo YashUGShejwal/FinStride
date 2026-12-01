@@ -1,15 +1,17 @@
 import { createFileRoute, Link, Outlet, redirect, useNavigate, useRouterState } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
   Bell, Command as CommandIcon, Eye, EyeOff, FileUp, HelpCircle, LayoutDashboard, LogOut,
-  PieChart, Rocket, Settings, Sparkles, TrendingUp, User, Wallet, WifiOff,
+  PieChart, Rocket, Scale, Settings, Sparkles, TrendingUp, User, Wallet, WifiOff,
 } from "lucide-react";
 import { getStoredAuthUser, useAuth } from "@/lib/auth";
 import { useStore } from "@/lib/store";
 import { inr } from "@/lib/format";
 import { useModKeyLabel } from "@/lib/platform";
+import { ShellActionsProvider, type ImportHubTab, type ShellActions } from "@/lib/shellActions";
 import { cn } from "@/lib/utils";
+import { AffordabilitySimulatorModal } from "@/components/AffordabilitySimulatorModal";
 import { CommandPalette } from "@/components/CommandPalette";
 import { HotkeysModal } from "@/components/HotkeysModal";
 import { ImportHub } from "@/components/ImportHub";
@@ -21,6 +23,12 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+
+// Lazy: the stress test's depletion chart pulls in Recharts, which no other
+// shell-level code needs — loading it eagerly would add it to every page.
+const EmergencyStressTestModal = lazy(() =>
+  import("@/components/EmergencyStressTestModal").then((m) => ({ default: m.EmergencyStressTestModal })),
+);
 
 export const Route = createFileRoute("/_authenticated")({
   beforeLoad: () => {
@@ -126,6 +134,32 @@ function WorkstationShell() {
   const [hotkeysOpen, setHotkeysOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [importTab, setImportTab] = useState<ImportHubTab>("import");
+  const openImportHub = (tab: ImportHubTab = "import") => {
+    setImportTab(tab);
+    setImportOpen(true);
+  };
+  const [affordOpen, setAffordOpen] = useState(false);
+  const [stressOpen, setStressOpen] = useState(false);
+  // Mount the lazy stress test on first open, then keep it mounted so its
+  // close animation (and a quick re-open) don't re-suspend.
+  const [stressMounted, setStressMounted] = useState(false);
+  useEffect(() => {
+    if (stressOpen) setStressMounted(true);
+  }, [stressOpen]);
+
+  // Global tools pages can open from their own buttons (see shellActions.ts).
+  const shellActions = useMemo<ShellActions>(
+    () => ({
+      openAffordability: () => setAffordOpen(true),
+      openStressTest: () => setStressOpen(true),
+      openImportHub: (tab = "import") => {
+        setImportTab(tab);
+        setImportOpen(true);
+      },
+    }),
+    [],
+  );
 
   // Auto-trigger once, on a genuinely fresh account — mirrors
   // OnboardingWizard's own "only ever opens, closing is exclusively the
@@ -137,7 +171,8 @@ function WorkstationShell() {
 
   // Global keyboard bindings — Cmd/Ctrl+K → palette, Cmd/Ctrl+Shift+P →
   // stealth, N/T/S → quick-log a transaction/trade/snapshot, I → import a
-  // file, ? → this cheat sheet. Read through refs so the listener is attached exactly
+  // file, A → "Can I afford this?", E → emergency-fund stress test,
+  // ? → this cheat sheet. Read through refs so the listener is attached exactly
   // once: the store's context value (and nav's identity) can change on
   // renders this effect shouldn't re-subscribe for.
   const toggleStealthRef = useRef(toggleStealthMode);
@@ -212,7 +247,14 @@ function WorkstationShell() {
         });
       } else if (key === "i") {
         e.preventDefault();
+        setImportTab("import");
         setImportOpen(true);
+      } else if (key === "a") {
+        e.preventDefault();
+        setAffordOpen(true);
+      } else if (key === "e") {
+        e.preventDefault();
+        setStressOpen(true);
       } else if (key === "?") {
         e.preventDefault();
         setHotkeysOpen(true);
@@ -288,12 +330,21 @@ function WorkstationShell() {
             </button>
 
             <button
-              onClick={() => setImportOpen(true)}
+              onClick={() => openImportHub("import")}
               className="size-8 grid place-items-center rounded-lg border border-glass-border text-muted-foreground hover:text-foreground hover:bg-white/5 transition-colors"
               aria-label="Import a file"
               title="Import a file (I)"
             >
               <FileUp className="size-4" />
+            </button>
+
+            <button
+              onClick={() => setAffordOpen(true)}
+              className="size-8 grid place-items-center rounded-lg border border-glass-border text-muted-foreground hover:text-foreground hover:bg-white/5 transition-colors"
+              aria-label="Can I afford this? simulator"
+              title="Can I afford this? (A)"
+            >
+              <Scale className="size-4" />
             </button>
 
             <button
@@ -347,7 +398,9 @@ function WorkstationShell() {
 
       {/* ── Content ───────────────────────────────────────────────────────── */}
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 md:px-8 py-6 md:py-8 pb-28 md:pb-10">
-        <Outlet />
+        <ShellActionsProvider value={shellActions}>
+          <Outlet />
+        </ShellActionsProvider>
       </main>
 
       {/* ── Mobile bottom tab bar (same 4 hubs) ───────────────────────────── */}
@@ -387,10 +440,19 @@ function WorkstationShell() {
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
         onOpenTour={() => setTourOpen(true)}
-        onOpenImport={() => setImportOpen(true)}
+        onOpenImport={() => openImportHub("import")}
+        onOpenImportHistory={() => openImportHub("history")}
+        onOpenAffordability={() => setAffordOpen(true)}
+        onOpenStressTest={() => setStressOpen(true)}
       />
       <HotkeysModal open={hotkeysOpen} onOpenChange={setHotkeysOpen} />
-      <ImportHub open={importOpen} onOpenChange={setImportOpen} />
+      <ImportHub open={importOpen} onOpenChange={setImportOpen} initialTab={importTab} />
+      <AffordabilitySimulatorModal open={affordOpen} onOpenChange={setAffordOpen} />
+      {stressMounted && (
+        <Suspense fallback={null}>
+          <EmergencyStressTestModal open={stressOpen} onOpenChange={setStressOpen} />
+        </Suspense>
+      )}
       <OnboardingWizard />
       <InteractiveTour open={tourOpen} onOpenChange={setTourOpen} />
     </div>

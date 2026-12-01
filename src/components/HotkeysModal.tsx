@@ -35,6 +35,13 @@ export function HotkeysModal({
         { keys: ["I"], label: "Import a file (tradebook, statement, eCAS / MF CAS)" },
       ],
     },
+    {
+      heading: "Decision tools",
+      keys: [
+        { keys: ["A"], label: "Can I afford this? simulator" },
+        { keys: ["E"], label: "Emergency fund stress test" },
+      ],
+    },
   ];
 
   return (

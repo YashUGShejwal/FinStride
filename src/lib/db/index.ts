@@ -46,6 +46,11 @@ export {
   upsertPendingObligations,
   upsertMilestone,
   deleteMilestoneRow,
+  deleteTransactionRows,
+  deleteTradeRows,
+  deleteSnapshotRows,
+  upsertImportBatchRow,
+  fetchImportBatchRows,
   type RemoteBundle,
   type FetchAllUserDataResult,
 } from "./repository";

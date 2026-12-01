@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { ArrowDownRight, ArrowUpRight, Wallet, TrendingUp, Shield, Activity } from "lucide-react";
+import { useShellActions } from "@/lib/shellActions";
 import { useStore } from "@/lib/store";
 import { inr, fmtDate } from "@/lib/format";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
@@ -15,6 +16,7 @@ const TRANSFER_CATS = new Set(["Capital Transfer (In)", "Capital Transfer (Out)"
 
 function Dashboard() {
   const { transactions, trades, blueprintSettings, accountLabel } = useStore();
+  const { openStressTest } = useShellActions();
 
   const stats = useMemo(() => {
     // Capital transfers are excluded from operational income/expense — they only move money
@@ -58,6 +60,7 @@ function Dashboard() {
               commitments
             </>
           }
+          action={{ label: "Stress Test →", onClick: openStressTest }}
         />
         <KpiCard
           tone="danger"
@@ -167,7 +170,22 @@ function Dashboard() {
   );
 }
 
-function KpiCard({ tone, icon, label, value, hint }: { tone: "primary" | "success" | "danger"; icon: React.ReactNode; label: string; value: number; hint: React.ReactNode }) {
+function KpiCard({
+  tone,
+  icon,
+  label,
+  value,
+  hint,
+  action,
+}: {
+  tone: "primary" | "success" | "danger";
+  icon: React.ReactNode;
+  label: string;
+  value: number;
+  hint: React.ReactNode;
+  /** Optional subtle text action in the card footer. */
+  action?: { label: string; onClick: () => void };
+}) {
   const grad = tone === "primary" ? "gradient-primary" : tone === "success" ? "gradient-success" : "gradient-danger";
   return (
     <SpotlightCard className="rounded-2xl p-5">
@@ -179,7 +197,18 @@ function KpiCard({ tone, icon, label, value, hint }: { tone: "primary" | "succes
       <p className="text-3xl font-semibold mt-3 tnum">
         <Sensitive><AnimatedNumber value={value} format={inr} /></Sensitive>
       </p>
-      <p className="text-xs text-muted-foreground mt-1">{hint}</p>
+      <div className="flex items-end justify-between gap-2 mt-1">
+        <p className="text-xs text-muted-foreground">{hint}</p>
+        {action && (
+          <button
+            type="button"
+            onClick={action.onClick}
+            className="relative z-10 shrink-0 text-xs font-medium text-primary hover:underline"
+          >
+            {action.label}
+          </button>
+        )}
+      </div>
     </SpotlightCard>
   );
 }

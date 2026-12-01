@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { format } from "date-fns";
 import { Pencil, Plus, Target, Trash2 } from "lucide-react";
 import {
@@ -7,7 +7,13 @@ import {
   milestoneProgress,
   type MilestoneETAResult,
 } from "@/lib/projectionEngine";
-import { MILESTONE_TARGET_TYPE_META, useStore, type Milestone, type MilestoneTargetType } from "@/lib/store";
+import {
+  MILESTONE_TARGET_TYPE_META,
+  useStore,
+  type Milestone,
+  type MilestoneInput,
+  type MilestoneTargetType,
+} from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { inrCompact } from "@/lib/format";
 import { Sensitive } from "@/components/Sensitive";
@@ -81,10 +87,27 @@ type Row = {
  * scoped to custom milestones only — the 6 seeded defaults are fixed
  * reference points, matching AccountMode/BrokerPartition's convention.
  */
-export function MilestoneTracker() {
+export function MilestoneTracker({
+  addRequest = null,
+}: {
+  /**
+   * Open the Add Milestone dialog from outside (the Wealth route's
+   * `?action=add-milestone` intent). A new `id` re-opens it; `draft` pre-fills
+   * it (null = blank add dialog).
+   */
+  addRequest?: { id: number; draft: MilestoneInput | null } | null;
+} = {}) {
   const { milestones, currentNetWorth, projectionSettings, deleteMilestone } = useStore();
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Milestone | null>(null);
+  const [draft, setDraft] = useState<MilestoneInput | null>(null);
+
+  useEffect(() => {
+    if (!addRequest) return;
+    setEditing(null);
+    setDraft(addRequest.draft);
+    setModalOpen(true);
+  }, [addRequest]);
 
   const rows = useMemo<Row[]>(() => {
     return [...milestones]
@@ -118,10 +141,12 @@ export function MilestoneTracker() {
 
   const openAdd = () => {
     setEditing(null);
+    setDraft(null);
     setModalOpen(true);
   };
   const openEdit = (m: Milestone) => {
     setEditing(m);
+    setDraft(null);
     setModalOpen(true);
   };
 
@@ -156,7 +181,15 @@ export function MilestoneTracker() {
         </div>
       )}
 
-      <MilestoneModal milestone={editing} open={modalOpen} onOpenChange={setModalOpen} />
+      <MilestoneModal
+        milestone={editing}
+        open={modalOpen}
+        onOpenChange={(v) => {
+          setModalOpen(v);
+          if (!v) setDraft(null);
+        }}
+        draft={draft}
+      />
     </section>
   );
 }

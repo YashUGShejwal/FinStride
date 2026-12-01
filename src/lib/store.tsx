@@ -11,14 +11,31 @@ import {
   UNSYNCED_WRITE_KEY,
 } from "@/lib/pendingWrites";
 import {
+  applyBatchUndoToState,
+  MAX_LOCAL_IMPORT_BATCHES,
+  mergeImportBatches,
+  normalizeImportBatches,
+  rowToImportBatch,
+  saveImportBatchToCloud,
+  isMissingSchemaError,
+  type ImportBatch,
+  type ImportBatchInput,
+  type UndoReport,
+} from "@/lib/importers/importHistory";
+import {
   deleteAllSnapshotRows,
   deleteGrindLogRow,
   deleteHustleEntryRow,
   deleteMilestoneRow,
   deleteSnapshotRow,
+  deleteSnapshotRows,
   deleteTradeRow,
+  deleteTradeRows,
   deleteTransactionRow,
+  deleteTransactionRows,
   fetchAllUserData,
+  fetchImportBatchRows,
+  upsertImportBatchRow,
   getSupabaseBrowserClient,
   hasMigrated,
   isBundleEmpty,
@@ -486,37 +503,15 @@ function normalizeProjectionSettings(raw: unknown, autoMonthlySip: number): Proj
   };
 }
 
-/**
- * WHAT KIND of goal a milestone represents — independent of who created it
- * (see Milestone.isCustom). `net_worth` is a direct target the user types in;
- * the other three are "affordability" categories where the user enters an
- * item's cost and a % of net worth it's allowed to consume, and targetAmount
- * is DERIVED — see calculateRequiredNetWorth in projectionEngine.ts.
- */
-export type MilestoneTargetType = "net_worth" | "need" | "major_want" | "minor_want";
-
-/**
- * Per-category defaults for the MilestoneModal's pill selector + safety
- * slider. `defaultAllocationPercent` is always the HIGH end of the range
- * (the least-conservative, lowest-multiplier position) — sliding toward
- * `minAllocationPercent` asks for a bigger safety buffer.
- */
-export const MILESTONE_TARGET_TYPE_META: Record<
-  MilestoneTargetType,
-  { label: string; icon: string; minAllocationPercent: number; maxAllocationPercent: number; defaultAllocationPercent: number }
-> = {
-  net_worth: { label: "Net Worth Goal", icon: "👑", minAllocationPercent: 100, maxAllocationPercent: 100, defaultAllocationPercent: 100 },
-  need: { label: "Need / Asset", icon: "🏠", minAllocationPercent: 20, maxAllocationPercent: 50, defaultAllocationPercent: 50 },
-  major_want: { label: "Major Want", icon: "🎮", minAllocationPercent: 10, maxAllocationPercent: 20, defaultAllocationPercent: 20 },
-  minor_want: { label: "Minor Want", icon: "☕", minAllocationPercent: 3, maxAllocationPercent: 10, defaultAllocationPercent: 10 },
-};
-
-export const MILESTONE_TARGET_TYPE_ORDER: readonly MilestoneTargetType[] = [
-  "net_worth",
-  "need",
-  "major_want",
-  "minor_want",
-];
+// Milestone categories + affordability bands live in ./milestoneMeta.ts (pure
+// data the decision engines import without loading this module); re-exported
+// here so `@/lib/store` imports keep working.
+import type { MilestoneTargetType } from "./milestoneMeta";
+export {
+  MILESTONE_TARGET_TYPE_META,
+  MILESTONE_TARGET_TYPE_ORDER,
+  type MilestoneTargetType,
+} from "./milestoneMeta";
 
 /**
  * A wealth target the Milestone Tracker watches for. Deletable regardless of
@@ -1265,7 +1260,7 @@ type StoreCtx = {
    * the local commit IS the source of truth (offline-first), so callers never
    * await the remote write; the pending-write safety net covers failures.
    */
-  addTransactions: (txs: Omit<Transaction, "id">[]) => void;
+  addTransactions: (txs: Omit<Transaction, "id">[]) => { ids: string[] };
   deleteTransaction: (id: string) => void;
   // Trades
   addTrade: (t: Omit<Trade, "id" | "status">) => void;
@@ -1276,11 +1271,14 @@ type StoreCtx = {
    * BUY+SELL pair in the same CSV — see TradeImportModal's Pass 1); omitting
    * it defaults to "open", preserving every existing call site unchanged.
    */
-  addTrades: (ts: Array<Omit<Trade, "id" | "status"> & { status?: TradeStatus }>) => void;
+  /** Returns the created ids (import history records them for undo). */
+  addTrades: (ts: Array<Omit<Trade, "id" | "status"> & { status?: TradeStatus }>) => { ids: string[] };
   /**
    * `historical` carries the real exit data a tradebook SELL row provides
    * (TradeImportModal) — omit it for the manual close flow, which has never
    * collected an exit price and keeps stamping exitDate as "now".
+   * Returns a copy of the trade as it was BEFORE closing (null if the id
+   * doesn't exist) — import history keeps it so undo can reopen it exactly.
    */
   closeTrade: (
     id: string,
@@ -1294,7 +1292,7 @@ type StoreCtx = {
       charges?: number;
       closeExecutionId?: string;
     },
-  ) => void;
+  ) => Trade | null;
   /** Full manual edit (EditTradeModal) — a plain shallow merge, unlike closeTrade's status-transition bookkeeping. Never touched by the import/close flows. */
   updateTrade: (tradeId: string, updates: Partial<Trade>) => void;
   deleteTrade: (id: string) => void;
@@ -1307,12 +1305,25 @@ type StoreCtx = {
   customObligationsPending: Record<string, boolean>;
   toggleCustomObligation: (id: string) => void;
   // Portfolio snapshots
+  /**
+   * Returns the rows written plus copies of the existing rows they replaced
+   * (same date + partition) — import history records both for undo.
+   */
   addPortfolioSnapshots: (
     entries: Array<{ brokerPartition: PartitionId; currentValue: number }>,
     notes?: string,
     snapshotDate?: string,
-  ) => void;
+  ) => { written: PortfolioSnapshot[]; replaced: PortfolioSnapshot[] };
   deletePortfolioSnapshot: (id: string) => void;
+  // Import history & undo (see src/lib/importers/importHistory.ts)
+  /** Newest first. Local always; also cloud-synced once migration 0009 is applied. */
+  importBatches: ImportBatch[];
+  /** "local-only" once Supabase reports import_batches missing (migration 0009 not run). */
+  importHistorySync: "local" | "cloud" | "local-only";
+  /** Records a committed import. Returns null (records nothing) in the demo sandbox. */
+  recordImportBatch: (batch: ImportBatchInput) => ImportBatch | null;
+  /** Reverts a batch. Rejected when already undone, unknown, or in the demo sandbox. */
+  undoImportBatch: (id: string) => { ok: true; report: UndoReport } | { ok: false; reason: string };
   /** Wipes every recorded portfolio snapshot — local state, localStorage, and (if synced) every remote row for this user. */
   clearAllSnapshots: () => void;
   // Grind Deck
@@ -1391,10 +1402,23 @@ const CACHE_OWNER_KEY = "finstride.cache.owner";
 const LOCAL_OWNER = "local";
 
 
+/** Import history (see src/lib/importers/importHistory.ts) — the full record, kept locally even when cloud-synced. */
+const IMPORT_BATCHES_KEY = "finstride.importBatches";
+
+function readLocalImportBatches(): ImportBatch[] {
+  try {
+    const raw = localStorage.getItem(IMPORT_BATCHES_KEY);
+    return raw ? normalizeImportBatches(JSON.parse(raw)) : [];
+  } catch {
+    return [];
+  }
+}
+
 const ALL_LOCAL_KEYS = [
   TX_KEY,
   TR_KEY,
   SNAP_KEY,
+  IMPORT_BATCHES_KEY,
   GRIND_KEY,
   BLUEPRINT_KEY,
   CATEGORIES_KEY,
@@ -1603,6 +1627,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [trades, setTrades] = useState<Trade[]>([]);
   const [pendingChecklist, setPendingChecklist] = useState<MonthlyPending>({});
   const [portfolioSnapshots, setPortfolioSnapshots] = useState<PortfolioSnapshot[]>([]);
+  const [importBatches, setImportBatches] = useState<ImportBatch[]>([]);
+  const [importHistorySync, setImportHistorySync] = useState<"local" | "cloud" | "local-only">("local");
   const [grind, setGrind] = useState<GrindState>(EMPTY_GRIND);
   const [blueprintSettings, setBlueprintSettings] = useState<BlueprintSettings>(DEFAULT_BLUEPRINT);
   const [customCategories, setCustomCategories] =
@@ -1710,8 +1736,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const hydrated = hydratedOwner === owner;
 
   /** Latest state, readable from mutation closures without re-subscribing effects. */
-  const stateRef = useRef({ trades, grind, milestones, isSandboxMode });
-  stateRef.current = { trades, grind, milestones, isSandboxMode };
+  const stateRef = useRef({
+    trades, grind, milestones, isSandboxMode, transactions, portfolioSnapshots, importBatches,
+  });
+  stateRef.current = {
+    trades, grind, milestones, isSandboxMode, transactions, portfolioSnapshots, importBatches,
+  };
 
   /**
    * Snapshot of every slice loadDemoData() overwrites, captured right before
@@ -1751,6 +1781,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (isSandboxMode || !cloudEnabled || !userId) return null;
     const client = getSupabaseBrowserClient();
     return client ? { client, userId } : null;
+  };
+
+  /**
+   * Best-effort cloud copy of an import batch. Deliberately NOT a
+   * trackedWrite: before migration 0009 the table doesn't exist, and that
+   * expected failure must not flag local data as "unsynced" (which would
+   * hold off every future cloud load). The batch is always kept locally.
+   */
+  const persistBatchToCloud = (batch: ImportBatch) => {
+    const sync = getSync();
+    if (!sync) return;
+    void saveImportBatchToCloud(batch, sync.userId, (row) => upsertImportBatchRow(sync.client, row)).then(
+      (result) => {
+        if (result === "local-only") setImportHistorySync("local-only");
+        else if (result === "cloud") setImportHistorySync("cloud");
+        else console.warn("[finstride/db] import history sync failed — kept locally");
+      },
+    );
   };
 
   // ── Load / sync ──────────────────────────────────────────────────────────
@@ -1797,6 +1845,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setTransactions(local.transactions);
       setTrades(local.trades);
       setPortfolioSnapshots(local.portfolioSnapshots);
+      // Import history: local first; the cloud copy (if migration 0009 is
+      // applied) is merged in by its own soft effect once hydrated.
+      setImportBatches(readLocalImportBatches());
+      setImportHistorySync("local");
       setGrind(local.grind);
       setBlueprintSettings(local.blueprint);
       setShowPersonalQuotesState(local.showPersonalQuotes);
@@ -1967,6 +2019,48 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (hydrated && !isSandboxMode) localStorage.setItem(SNAP_KEY, JSON.stringify(portfolioSnapshots));
   }, [hydrated, portfolioSnapshots, isSandboxMode]);
+
+  useEffect(() => {
+    if (!hydrated || isSandboxMode) return;
+    try {
+      localStorage.setItem(
+        IMPORT_BATCHES_KEY,
+        JSON.stringify(importBatches.slice(0, MAX_LOCAL_IMPORT_BATCHES)),
+      );
+    } catch {
+      // Storage full/blocked — history still lives in memory for this session.
+    }
+  }, [hydrated, importBatches, isSandboxMode]);
+
+  // Import history from the cloud — a SOFT read, separate from the main load:
+  // before migration 0009 the table doesn't exist, which must never affect
+  // the rest of the user's data. Missing table → "local-only" (the History
+  // tab says so); any other failure just keeps the local copy.
+  useEffect(() => {
+    if (!hydrated || isSandboxMode || !cloudEnabled || !userId) return;
+    const client = getSupabaseBrowserClient();
+    if (!client) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { rows, error } = await fetchImportBatchRows(client, userId, MAX_LOCAL_IMPORT_BATCHES);
+        if (cancelled) return;
+        if (error) {
+          if (isMissingSchemaError(error)) setImportHistorySync("local-only");
+          return;
+        }
+        setImportHistorySync("cloud");
+        setImportBatches((local) =>
+          mergeImportBatches(local, (rows ?? []).map(rowToImportBatch)).slice(0, MAX_LOCAL_IMPORT_BATCHES),
+        );
+      } catch {
+        // Network failure — the local history stands.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, isSandboxMode, cloudEnabled, userId]);
 
   useEffect(() => {
     if (hydrated) localStorage.setItem(GRIND_KEY, JSON.stringify(grind));
@@ -2674,7 +2768,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (sync) trackedWrite(dbUpsertTransaction(sync.client, sync.userId, row));
     },
     addTransactions: (txs) => {
-      if (txs.length === 0) return;
+      if (txs.length === 0) return { ids: [] };
       markLocalWrite();
       const rows: Transaction[] = txs.map((t) => ({ ...t, id: crypto.randomUUID() }));
       // Single state update (not N addTransaction calls): one render, and one
@@ -2683,6 +2777,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setTransactions((s) => [...rows, ...s]);
       const sync = getSync();
       if (sync) trackedWrite(dbUpsertTransactions(sync.client, sync.userId, rows));
+      return { ids: rows.map((r) => r.id) };
     },
     deleteTransaction: (id) => {
       markLocalWrite();
@@ -2698,7 +2793,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (sync) trackedWrite(dbUpsertTrade(sync.client, sync.userId, row));
     },
     addTrades: (ts) => {
-      if (ts.length === 0) return;
+      if (ts.length === 0) return { ids: [] };
       markLocalWrite();
       const rows: Trade[] = ts.map((t) => ({
         ...t,
@@ -2711,6 +2806,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setTrades((s) => [...rows, ...s]);
       const sync = getSync();
       if (sync) trackedWrite(dbUpsertTrades(sync.client, sync.userId, rows));
+      return { ids: rows.map((r) => r.id) };
     },
     closeTrade: (id, closeReason, closeNotes, historical) => {
       markLocalWrite();
@@ -2747,10 +2843,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           exitReason,
         };
       };
-      setTrades((s) => s.map((t) => (t.id === id ? patch(t) : t)));
+      // Read BEFORE the update lands — this is the pre-close copy undo needs.
       const existing = stateRef.current.trades.find((t) => t.id === id);
+      setTrades((s) => s.map((t) => (t.id === id ? patch(t) : t)));
       const sync = getSync();
       if (sync && existing) trackedWrite(dbUpsertTrade(sync.client, sync.userId, patch(existing)));
+      return existing ? { ...existing } : null;
     },
     updateTrade: (id, updates) => {
       markLocalWrite();
@@ -2803,31 +2901,105 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // fixed instant per calendar day) created two local rows that collapsed
       // into the remote's one — a phantom duplicate that also made "delete the
       // row you can see" remove the wrong id relative to what the cloud held.
-      let resolvedRows: PortfolioSnapshot[] = [];
-      setPortfolioSnapshots((s) => {
-        const byKey = new Map(s.map((row) => [`${row.snapshotDate}|${row.brokerPartition}`, row]));
-        const touchedKeys = new Set(entries.map((e) => `${date}|${e.brokerPartition}`));
-        const untouched = s.filter((row) => !touchedKeys.has(`${row.snapshotDate}|${row.brokerPartition}`));
-        resolvedRows = entries.map((e) => {
-          const existing = byKey.get(`${date}|${e.brokerPartition}`);
-          return {
-            id: existing?.id ?? crypto.randomUUID(),
-            snapshotDate: date,
-            brokerPartition: e.brokerPartition,
-            currentValue: e.currentValue,
-            notes,
-          };
-        });
-        return [...resolvedRows, ...untouched];
+      //
+      // Rows are resolved from the latest committed state up front (not
+      // inside the setState updater, which React may run later) so the
+      // remote upsert and the returned rows are always the ones written.
+      const keyOf = (row: { snapshotDate: string; brokerPartition: string }) =>
+        `${row.snapshotDate}|${row.brokerPartition}`;
+      const byKey = new Map(stateRef.current.portfolioSnapshots.map((row) => [keyOf(row), row]));
+      const replaced: PortfolioSnapshot[] = [];
+      const resolvedRows: PortfolioSnapshot[] = entries.map((e) => {
+        const existing = byKey.get(`${date}|${e.brokerPartition}`);
+        if (existing) replaced.push({ ...existing });
+        return {
+          id: existing?.id ?? crypto.randomUUID(),
+          snapshotDate: date,
+          brokerPartition: e.brokerPartition,
+          currentValue: e.currentValue,
+          notes,
+        };
       });
+      const touchedKeys = new Set(resolvedRows.map(keyOf));
+      setPortfolioSnapshots((s) => [...resolvedRows, ...s.filter((row) => !touchedKeys.has(keyOf(row)))]);
       const sync = getSync();
       if (sync) trackedWrite(dbUpsertSnapshots(sync.client, sync.userId, resolvedRows));
+      return { written: resolvedRows, replaced };
     },
     deletePortfolioSnapshot: (id) => {
       markLocalWrite();
       setPortfolioSnapshots((s) => s.filter((x) => x.id !== id));
       const sync = getSync();
       if (sync) trackedWrite(deleteSnapshotRow(sync.client, sync.userId, id));
+    },
+    importBatches,
+    importHistorySync,
+    recordImportBatch: (input) => {
+      // Sandbox imports are already blocked by every importer; this is the
+      // belt-and-braces guard so demo data can never create real history.
+      if (stateRef.current.isSandboxMode) return null;
+      const batch: ImportBatch = {
+        ...input,
+        id: crypto.randomUUID(),
+        createdAt: new Date().toISOString(),
+        undoneAt: null,
+      };
+      setImportBatches((prev) => [batch, ...prev].slice(0, MAX_LOCAL_IMPORT_BATCHES));
+      persistBatchToCloud(batch);
+      return batch;
+    },
+    undoImportBatch: (id) => {
+      if (stateRef.current.isSandboxMode) {
+        return { ok: false, reason: "Exit the demo sandbox to undo real imports." };
+      }
+      const batch = stateRef.current.importBatches.find((b) => b.id === id);
+      if (!batch) return { ok: false, reason: "That import is no longer in your history." };
+      const outcome = applyBatchUndoToState(
+        {
+          transactions: stateRef.current.transactions,
+          trades: stateRef.current.trades,
+          portfolioSnapshots: stateRef.current.portfolioSnapshots,
+        },
+        batch,
+      );
+      if (!outcome.ok) return outcome;
+
+      markLocalWrite();
+      const c = outcome.changes;
+      // Functional updates applying exactly the computed changes — never a
+      // wholesale replace from the (possibly one-render-stale) snapshot above.
+      if (c.removedTransactionIds.length) {
+        const ids = new Set(c.removedTransactionIds);
+        setTransactions((s) => s.filter((t) => !ids.has(t.id)));
+      }
+      if (c.removedTradeIds.length || c.restoredTrades.length) {
+        const ids = new Set(c.removedTradeIds);
+        const restore = new Map(c.restoredTrades.map((t) => [t.id, t]));
+        setTrades((s) => s.filter((t) => !ids.has(t.id)).map((t) => restore.get(t.id) ?? t));
+      }
+      if (c.removedSnapshotIds.length || c.restoredSnapshots.length) {
+        const ids = new Set(c.removedSnapshotIds);
+        const restore = new Map(c.restoredSnapshots.map((s) => [s.id, s]));
+        setPortfolioSnapshots((s) => s.filter((x) => !ids.has(x.id)).map((x) => restore.get(x.id) ?? x));
+      }
+      const sync = getSync();
+      if (sync) {
+        // Through trackedWrite like every other data write, so a failure
+        // keeps "cloud wins" from resurrecting the undone rows on next load.
+        if (c.removedTransactionIds.length)
+          trackedWrite(deleteTransactionRows(sync.client, sync.userId, c.removedTransactionIds));
+        if (c.removedTradeIds.length) trackedWrite(deleteTradeRows(sync.client, sync.userId, c.removedTradeIds));
+        if (c.restoredTrades.length) trackedWrite(dbUpsertTrades(sync.client, sync.userId, c.restoredTrades));
+        if (c.removedSnapshotIds.length)
+          trackedWrite(deleteSnapshotRows(sync.client, sync.userId, c.removedSnapshotIds));
+        if (c.restoredSnapshots.length)
+          trackedWrite(dbUpsertSnapshots(sync.client, sync.userId, c.restoredSnapshots));
+      }
+
+      const undone: ImportBatch = { ...batch, undoneAt: new Date().toISOString() };
+      setImportBatches((prev) => prev.map((b) => (b.id === id ? undone : b)));
+      persistBatchToCloud(undone);
+      return { ok: true, report: outcome.report };
     },
     clearAllSnapshots: () => {
       markLocalWrite();
@@ -3087,6 +3259,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setTransactions([]);
       setTrades([]);
       setPortfolioSnapshots([]);
+      setImportBatches([]);
       setGrind(EMPTY_GRIND);
       setBlueprintSettings(DEFAULT_BLUEPRINT);
       setShowPersonalQuotesState(false);

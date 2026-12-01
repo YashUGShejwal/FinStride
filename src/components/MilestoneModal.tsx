@@ -48,10 +48,17 @@ export function MilestoneModal({
   milestone,
   open,
   onOpenChange,
+  draft = null,
 }: {
   milestone: Milestone | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /**
+   * Add-mode only: pre-fill from a decision tool's hand-off (the
+   * Affordability Simulator / Stress Test, via milestoneHandoff.ts). The
+   * user still reviews and saves it themselves.
+   */
+  draft?: MilestoneInput | null;
 }) {
   const { addMilestone, updateMilestone } = useStore();
   const [name, setName] = useState("");
@@ -76,6 +83,29 @@ export function MilestoneModal({
   // dialog re-opens in add-mode — same convention as EditTradeModal.
   useEffect(() => {
     if (!open) return;
+    if (!milestone && draft) {
+      // Hand-off from a decision tool: seed every field the draft carries.
+      const financedDraft = draft.targetType !== "net_worth" && draft.isFinanced === true;
+      setTargetType(draft.targetType);
+      setName(draft.name);
+      setTouched({});
+      setAttemptedSubmit(false);
+      setIsFinanced(financedDraft);
+      if (draft.targetType === "net_worth") {
+        setAmount(String(draft.targetAmount));
+        setTotalAssetCost("");
+        setDownpaymentAmount("");
+        setAllocationPercent(MILESTONE_TARGET_TYPE_META.net_worth.defaultAllocationPercent);
+      } else {
+        setAmount(financedDraft ? "" : String(draft.itemCost ?? ""));
+        setTotalAssetCost(financedDraft ? String(draft.totalAssetCost ?? "") : "");
+        setDownpaymentAmount(financedDraft ? String(draft.downpaymentAmount ?? "") : "");
+        setAllocationPercent(
+          draft.allocationPercent ?? MILESTONE_TARGET_TYPE_META[draft.targetType].defaultAllocationPercent,
+        );
+      }
+      return;
+    }
     const type = milestone?.targetType ?? "net_worth";
     setTargetType(type);
     setName(milestone?.name ?? "");
@@ -100,7 +130,7 @@ export function MilestoneModal({
       setAllocationPercent(milestone.allocationPercent ?? MILESTONE_TARGET_TYPE_META[type].defaultAllocationPercent);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, milestone?.id]);
+  }, [open, milestone?.id, draft]);
 
   // Switching category mid-edit: the numbers mean something different in
   // every category (a direct target vs. an item cost vs. a down payment), so
