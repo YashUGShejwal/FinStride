@@ -74,7 +74,14 @@ export function deriveFinancialSnapshot(input: FinancialSnapshotInput): Financia
 // ─── Liquidity tiers (stress test) ───────────────────────────────────────────
 export type LiquidityTier = 1 | 2 | 3;
 
-export type TieredHolding = { id: string; name: string; value: number; tier: LiquidityTier };
+export type TieredHolding = {
+  id: string;
+  name: string;
+  value: number;
+  tier: LiquidityTier;
+  /** The partition's category when known — the rebalancer splits Tier 3 into MFs vs equity with it. */
+  category?: SnapshotTarget["category"];
+};
 
 export type LiquidityTiers = {
   tier1: number;
@@ -98,7 +105,9 @@ const NEAR_LIQUID_RE =
  * snapshot ids no longer in the target list) → Tier 3.
  */
 export function classifyLiquidityTiers(
-  targets: readonly Pick<SnapshotTarget, "id" | "name" | "group" | "brokerOrBankName">[],
+  targets: readonly (Pick<SnapshotTarget, "id" | "name" | "group" | "brokerOrBankName"> & {
+    category?: SnapshotTarget["category"];
+  })[],
   latestSnapshotValues: Partial<Record<PartitionId, number>>,
 ): LiquidityTiers {
   const byId = new Map(targets.map((t) => [t.id, t]));
@@ -113,7 +122,7 @@ export function classifyLiquidityTiers(
         : t && NEAR_LIQUID_RE.test(`${t.name} ${t.brokerOrBankName ?? ""}`)
           ? 2
           : 3;
-    holdings.push({ id, name: t?.name ?? id, value, tier });
+    holdings.push({ id, name: t?.name ?? id, value, tier, category: t?.category });
   }
   const sum = (tier: LiquidityTier) =>
     holdings.filter((h) => h.tier === tier).reduce((s, h) => s + h.value, 0);

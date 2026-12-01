@@ -38,8 +38,8 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 
-/** Portfolio (default) | Capital Gains. */
-type AnalyticsTab = "tax";
+/** Portfolio (default) | Capital Gains | Rebalancer. */
+type AnalyticsTab = "tax" | "rebalance";
 
 type AnalyticsSearch = { action?: "add-snapshot" | "import"; tab?: AnalyticsTab };
 
@@ -47,17 +47,21 @@ export const Route = createFileRoute("/_authenticated/analytics")({
   validateSearch: (search: Record<string, unknown>): AnalyticsSearch => ({
     action:
       search.action === "add-snapshot" || search.action === "import" ? search.action : undefined,
-    tab: search.tab === "tax" ? search.tab : undefined,
+    tab: search.tab === "tax" || search.tab === "rebalance" ? search.tab : undefined,
   }),
   component: AnalyticsPage,
 });
 
 // Lazy: only rendered on their own tabs.
 const CapitalGainsPanel = lazy(() => import("@/components/analytics/CapitalGainsPanel"));
+const PortfolioRebalancerPanel = lazy(
+  () => import("@/components/analytics/PortfolioRebalancerPanel"),
+);
 
 const ANALYTICS_TABS: { value: AnalyticsTab | undefined; label: string }[] = [
   { value: undefined, label: "Portfolio" },
   { value: "tax", label: "Capital Gains & Tax" },
+  { value: "rebalance", label: "Rebalancer & SIP Router" },
 ];
 
 // ─── Colour palette per snapshot target ─────────────────────────────────────
@@ -540,6 +544,7 @@ function AnalyticsPage() {
           fallback={<div className="glass rounded-2xl p-10 text-center text-sm text-muted-foreground">Loading…</div>}
         >
           {tab === "tax" && <CapitalGainsPanel />}
+          {tab === "rebalance" && <PortfolioRebalancerPanel />}
         </Suspense>
       )}
 

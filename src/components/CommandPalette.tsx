@@ -2,7 +2,7 @@ import { useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   LayoutDashboard, Wallet, TrendingUp, PieChart, Rocket, Settings, User,
   Plus, Camera, Download, Eye, EyeOff, HelpCircle, Sparkles, FileUp, FileSpreadsheet, FileLock2, Scale,
-  LifeBuoy, History, Receipt,
+  LifeBuoy, History, Receipt, Shuffle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
@@ -149,6 +149,19 @@ export function CommandPalette({
             }
           >
             <Receipt /> Capital Gains &amp; Tax Harvesting
+          </CommandItem>
+          <CommandItem
+            onSelect={() =>
+              run(() =>
+                nav({
+                  to: "/analytics",
+                  search: { tab: "rebalance" },
+                  replace: path.startsWith("/analytics"),
+                }),
+              )
+            }
+          >
+            <Shuffle /> Portfolio Rebalancer &amp; SIP Router
           </CommandItem>
           <CommandItem onSelect={() => run(onOpenImport)}>
             <FileUp /> Import a File…
