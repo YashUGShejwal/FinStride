@@ -50,8 +50,9 @@ export function MetricCard({
 }) {
   return (
     <div className="rounded-2xl border border-glass-border bg-white/[0.03] p-3.5 min-w-0">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-[10px] uppercase tracking-wider text-muted-foreground truncate">
+      <div className="flex items-start justify-between gap-2">
+        {/* Wraps rather than truncates — the 3-up grid is narrow on the simulator's right column. */}
+        <p className="text-[10px] uppercase tracking-wider text-muted-foreground leading-snug">
           {label}
         </p>
         <Icon
