@@ -76,6 +76,19 @@ export const DEFAULT_TAX_ASSUMPTIONS: TaxAssumptions = {
   otherEquityLtcg: 0,
 };
 
+/** A stored assumptions blob (localSettings TAX_ASSUMPTIONS_KEY) → valid assumptions. */
+export function normalizeTaxAssumptions(raw: unknown): TaxAssumptions {
+  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const num = (v: unknown, d: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : d;
+  return {
+    slabRatePct: Math.min(100, num(r.slabRatePct, DEFAULT_TAX_ASSUMPTIONS.slabRatePct)),
+    broughtForwardStcl: num(r.broughtForwardStcl, 0),
+    broughtForwardLtcl: num(r.broughtForwardLtcl, 0),
+    otherEquityLtcg: num(r.otherEquityLtcg, 0),
+  };
+}
+
 // ─── Classification ──────────────────────────────────────────────────────────
 const daysInMonth = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
 
