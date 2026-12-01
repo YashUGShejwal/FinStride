@@ -87,16 +87,9 @@ function normalizeSettings(raw: unknown): RebalanceSettings {
         typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100 ? v : fallback[b];
     }
   }
-  const named = PRESET_ORDER.find((p) => p === r.preset);
-  const preset: RebalanceSettings["preset"] =
-    named && ASSET_BUCKETS.every((b) => REBALANCE_PRESETS[named].weights[b] === weights[b])
-      ? named
-      : rw
-        ? "custom"
-        : DEFAULT_PRESET;
   const t = r.driftThresholdPct;
   return {
-    preset,
+    preset: presetFor(weights),
     weights,
     driftThresholdPct:
       typeof t === "number" && Number.isFinite(t) && t > 0 && t <= 50
@@ -104,6 +97,15 @@ function normalizeSettings(raw: unknown): RebalanceSettings {
         : DEFAULT_DRIFT_THRESHOLD_PCT,
     mode: r.mode === "full" ? "full" : "sip",
   };
+}
+
+/** The preset these weights spell out, if any — typing 45/35/10/10 lights up "Growth". */
+function presetFor(weights: TargetWeights): RebalanceSettings["preset"] {
+  return (
+    PRESET_ORDER.find((p) =>
+      ASSET_BUCKETS.every((b) => REBALANCE_PRESETS[p].weights[b] === weights[b]),
+    ) ?? "custom"
+  );
 }
 
 /** "" → 0; "12.5" → 12.5; anything else → NaN (the input reverts). */
@@ -154,7 +156,9 @@ export default function PortfolioRebalancerPanel() {
   const editWeight = (b: AssetBucket, text: string) => {
     setWeightDrafts((d) => ({ ...d, [b]: text }));
     const v = parsePct(text);
-    if (Number.isFinite(v)) patch({ preset: "custom", weights: { ...settings.weights, [b]: v } });
+    if (!Number.isFinite(v)) return;
+    const weights = { ...settings.weights, [b]: v };
+    patch({ preset: presetFor(weights), weights });
   };
   // A draft shows only while it still says the stored weight ("12." while typing).
   const shownWeight = (b: AssetBucket) => {
@@ -520,8 +524,12 @@ export default function PortfolioRebalancerPanel() {
                     <p>
                       Selling{" "}
                       {result.full.taxableSells.map((b) => ASSET_BUCKET_LABEL[b]).join(" and ")} can
-                      realise capital gains — equity and equity-fund gains are taxed at 20% (held ≤
-                      12 months) or 12.5% above ₹1.25L a year; debt-fund gains at your slab rate.{" "}
+                      realise capital gains
+                      {result.full.taxableSells.some((b) => b !== "debt_fd") &&
+                        " — equity and equity-fund gains are taxed at 20% (held ≤ 12 months) or 12.5% above ₹1.25L a year"}
+                      {result.full.taxableSells.includes("debt_fd") &&
+                        "; debt-fund gains and broken-FD interest at your slab rate"}
+                      .{" "}
                       <Link
                         to="/analytics"
                         search={{ tab: "tax" }}
