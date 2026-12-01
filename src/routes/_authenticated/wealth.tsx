@@ -1,8 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
 import { BarChart3, LineChart, Rocket } from "lucide-react";
 import { SCENARIO_CAGR, type Scenario } from "@/lib/projectionEngine";
-import { useStore } from "@/lib/store";
+import { takeMilestoneDraft } from "@/lib/milestoneHandoff";
+import { useStore, type MilestoneInput } from "@/lib/store";
 import { inr } from "@/lib/format";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { Sensitive } from "@/components/Sensitive";
@@ -13,7 +14,14 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 
-export const Route = createFileRoute("/_authenticated/wealth")({ component: WealthPage });
+type WealthSearch = { action?: "add-milestone" };
+
+export const Route = createFileRoute("/_authenticated/wealth")({
+  validateSearch: (search: Record<string, unknown>): WealthSearch => ({
+    action: search.action === "add-milestone" ? search.action : undefined,
+  }),
+  component: WealthPage,
+});
 
 const SCENARIOS: readonly { key: Scenario; label: string }[] = [
   { key: "conservative", label: `Conservative ${SCENARIO_CAGR.conservative}%` },
@@ -32,6 +40,20 @@ function WealthPage() {
   const { monthlySip, stepUpPercent, expectedCagr, inflationRate, horizonYears, scenario, adjustForInflation } =
     projectionSettings;
   const [chartView, setChartView] = useState<ChartView>("trajectory");
+
+  // ?action=add-milestone (decision-tool hand-off) opens the Add Milestone
+  // dialog, pre-filled when a draft is waiting, then clears itself.
+  const { action } = Route.useSearch();
+  const nav = useNavigate({ from: Route.fullPath });
+  const [addRequest, setAddRequest] = useState<{ id: number; draft: MilestoneInput | null } | null>(null);
+  useEffect(() => {
+    if (action !== "add-milestone") return;
+    // takeMilestoneDraft is take-once — a StrictMode re-run gets null and
+    // must not replace the draft the first run already handed over.
+    const draft = takeMilestoneDraft();
+    setAddRequest((prev) => (draft || !prev ? { id: Date.now(), draft } : prev));
+    void nav({ search: {}, replace: true });
+  }, [action, nav]);
 
   return (
     <div className="space-y-6">
@@ -150,7 +172,7 @@ function WealthPage() {
         </div>
       </section>
 
-      <MilestoneTracker />
+      <MilestoneTracker addRequest={addRequest} />
 
       <div className="flex justify-center">
         <div className="inline-flex items-center gap-1 rounded-lg border border-glass-border p-1">

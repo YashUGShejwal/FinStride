@@ -3,13 +3,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
   Bell, Command as CommandIcon, Eye, EyeOff, FileUp, HelpCircle, LayoutDashboard, LogOut,
-  PieChart, Rocket, Settings, Sparkles, TrendingUp, User, Wallet, WifiOff,
+  PieChart, Rocket, Scale, Settings, Sparkles, TrendingUp, User, Wallet, WifiOff,
 } from "lucide-react";
 import { getStoredAuthUser, useAuth } from "@/lib/auth";
 import { useStore } from "@/lib/store";
 import { inr } from "@/lib/format";
 import { useModKeyLabel } from "@/lib/platform";
+import { ShellActionsProvider, type ShellActions } from "@/lib/shellActions";
 import { cn } from "@/lib/utils";
+import { AffordabilitySimulatorModal } from "@/components/AffordabilitySimulatorModal";
 import { CommandPalette } from "@/components/CommandPalette";
 import { HotkeysModal } from "@/components/HotkeysModal";
 import { ImportHub } from "@/components/ImportHub";
@@ -126,6 +128,17 @@ function WorkstationShell() {
   const [hotkeysOpen, setHotkeysOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [affordOpen, setAffordOpen] = useState(false);
+
+  // Global tools pages can open from their own buttons (see shellActions.ts).
+  const shellActions = useMemo<ShellActions>(
+    () => ({
+      openAffordability: () => setAffordOpen(true),
+      openStressTest: () => {},
+      openImportHub: () => setImportOpen(true),
+    }),
+    [],
+  );
 
   // Auto-trigger once, on a genuinely fresh account — mirrors
   // OnboardingWizard's own "only ever opens, closing is exclusively the
@@ -137,7 +150,7 @@ function WorkstationShell() {
 
   // Global keyboard bindings — Cmd/Ctrl+K → palette, Cmd/Ctrl+Shift+P →
   // stealth, N/T/S → quick-log a transaction/trade/snapshot, I → import a
-  // file, ? → this cheat sheet. Read through refs so the listener is attached exactly
+  // file, A → "Can I afford this?", ? → this cheat sheet. Read through refs so the listener is attached exactly
   // once: the store's context value (and nav's identity) can change on
   // renders this effect shouldn't re-subscribe for.
   const toggleStealthRef = useRef(toggleStealthMode);
@@ -213,6 +226,9 @@ function WorkstationShell() {
       } else if (key === "i") {
         e.preventDefault();
         setImportOpen(true);
+      } else if (key === "a") {
+        e.preventDefault();
+        setAffordOpen(true);
       } else if (key === "?") {
         e.preventDefault();
         setHotkeysOpen(true);
@@ -297,6 +313,15 @@ function WorkstationShell() {
             </button>
 
             <button
+              onClick={() => setAffordOpen(true)}
+              className="size-8 grid place-items-center rounded-lg border border-glass-border text-muted-foreground hover:text-foreground hover:bg-white/5 transition-colors"
+              aria-label="Can I afford this? simulator"
+              title="Can I afford this? (A)"
+            >
+              <Scale className="size-4" />
+            </button>
+
+            <button
               onClick={() => setTourOpen(true)}
               className="size-8 grid place-items-center rounded-lg border border-glass-border text-muted-foreground hover:text-foreground hover:bg-white/5 transition-colors"
               aria-label="Take product tour"
@@ -347,7 +372,9 @@ function WorkstationShell() {
 
       {/* ── Content ───────────────────────────────────────────────────────── */}
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 md:px-8 py-6 md:py-8 pb-28 md:pb-10">
-        <Outlet />
+        <ShellActionsProvider value={shellActions}>
+          <Outlet />
+        </ShellActionsProvider>
       </main>
 
       {/* ── Mobile bottom tab bar (same 4 hubs) ───────────────────────────── */}
@@ -388,9 +415,11 @@ function WorkstationShell() {
         onOpenChange={setPaletteOpen}
         onOpenTour={() => setTourOpen(true)}
         onOpenImport={() => setImportOpen(true)}
+        onOpenAffordability={() => setAffordOpen(true)}
       />
       <HotkeysModal open={hotkeysOpen} onOpenChange={setHotkeysOpen} />
       <ImportHub open={importOpen} onOpenChange={setImportOpen} />
+      <AffordabilitySimulatorModal open={affordOpen} onOpenChange={setAffordOpen} />
       <OnboardingWizard />
       <InteractiveTour open={tourOpen} onOpenChange={setTourOpen} />
     </div>
