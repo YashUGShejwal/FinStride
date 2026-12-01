@@ -7,6 +7,8 @@
  * converted to/from these by src/lib/db/mappers.ts.
  */
 
+import type { ImportBatchRow } from "@/lib/importers/importHistory";
+
 // ─── profiles ──────────────────────────────────────────────────────────────
 /** Mirrors: profiles (id uuid pk refs auth.users, full_name, email, created_at) */
 export type DbProfile = {
@@ -252,6 +254,15 @@ export type DbUserMilestoneRow = {
 
 export type DbUserMilestoneInsert = Omit<DbUserMilestoneRow, "created_at" | "updated_at">;
 
+// ─── import_batches ─────────────────────────────────────────────────────────
+/**
+ * Mirrors: import_batches — see supabase/migrations/0009_import_batches.sql.
+ * The shape (and its camelCase mapping) is owned by
+ * src/lib/importers/importHistory.ts, which also handles the table being
+ * absent before that migration is applied.
+ */
+export type DbImportBatchRow = ImportBatchRow;
+
 // ─── Database (supabase-js generic) ────────────────────────────────────────
 /**
  * Shape consumed by createClient<Database>() so `.from("table")` is typed.
@@ -318,6 +329,12 @@ export type Database = {
         Row: DbUserMilestoneRow;
         Insert: DbUserMilestoneInsert;
         Update: Partial<DbUserMilestoneInsert>;
+        Relationships: [];
+      };
+      import_batches: {
+        Row: DbImportBatchRow;
+        Insert: DbImportBatchRow;
+        Update: Partial<DbImportBatchRow>;
         Relationships: [];
       };
     };

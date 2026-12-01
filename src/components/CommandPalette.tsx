@@ -2,7 +2,7 @@ import { useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   LayoutDashboard, Wallet, TrendingUp, PieChart, Rocket, Settings, User,
   Plus, Camera, Download, Eye, EyeOff, HelpCircle, Sparkles, FileUp, FileSpreadsheet, FileLock2, Scale,
-  LifeBuoy,
+  LifeBuoy, History,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
@@ -22,6 +22,7 @@ export function CommandPalette({
   onOpenChange,
   onOpenTour,
   onOpenImport,
+  onOpenImportHistory,
   onOpenAffordability,
   onOpenStressTest,
 }: {
@@ -31,6 +32,8 @@ export function CommandPalette({
   onOpenTour: () => void;
   /** Opens the universal ImportHub — also owned by the authenticated layout. */
   onOpenImport: () => void;
+  /** Opens ImportHub straight on its History & Undo tab. */
+  onOpenImportHistory: () => void;
   /** Opens the "Can I Afford This?" simulator — owned by the authenticated layout. */
   onOpenAffordability: () => void;
   /** Opens the emergency-fund stress test — owned by the authenticated layout. */
@@ -141,6 +144,9 @@ export function CommandPalette({
           <CommandItem onSelect={() => run(onOpenImport)}>
             <FileUp /> Import a File…
             <CommandShortcut>I</CommandShortcut>
+          </CommandItem>
+          <CommandItem onSelect={() => run(onOpenImportHistory)}>
+            <History /> Import History &amp; Undo
           </CommandItem>
           {/* Straight to one hub's importer — the same ?action=import intent
               ImportHub uses, just without a pre-detected file attached. */}

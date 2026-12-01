@@ -11,7 +11,7 @@
  * this dialog only routes, it never parses rows into the store itself.
  */
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   ArrowRight,
@@ -31,6 +31,8 @@ import {
   type ImportKind,
 } from "@/lib/importers/detect";
 import { stashImportFile } from "@/lib/importers/handoff";
+import type { ImportHubTab } from "@/lib/shellActions";
+import { ImportHistoryPanel } from "@/components/ImportHistoryPanel";
 import { cn } from "@/lib/utils";
 import { ImportDropZone } from "@/components/import/ImportDropZone";
 import { PrivacyBadge } from "@/components/import/PrivacyBadge";
@@ -66,13 +68,21 @@ function choicesFor(d: DetectionResult): ImportKind[] {
 export function ImportHub({
   open,
   onOpenChange,
+  initialTab = "import",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Which tab to show each time the hub opens ("history" from the palette's History & Undo action). */
+  initialTab?: ImportHubTab;
 }) {
-  const { isSandboxMode } = useStore();
+  const { isSandboxMode, importBatches } = useStore();
   const nav = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
+  const [tab, setTab] = useState<ImportHubTab>(initialTab);
+  useEffect(() => {
+    if (open) setTab(initialTab);
+  }, [open, initialTab]);
+  const activeBatches = importBatches.filter((b) => !b.undoneAt).length;
 
   const [file, setFile] = useState<File | null>(null);
   const [detecting, setDetecting] = useState(false);
@@ -143,132 +153,178 @@ export function ImportHub({
             <FileUp className="size-4 text-primary" /> Import a file
           </DialogTitle>
           <DialogDescription>
-            Drop a broker tradebook, a bank or card statement, or a CAS PDF (CDSL/NSDL eCAS or
-            CAMS/KFintech MF CAS) — FinStride works out what it is and opens the right importer
-            with it.
+            {tab === "import"
+              ? "Drop a broker tradebook, a bank or card statement, or a CAS PDF (CDSL/NSDL eCAS or CAMS/KFintech MF CAS) — FinStride works out what it is and opens the right importer with it."
+              : "Every committed import, newest first — undo any of them in one click."}
           </DialogDescription>
+          <div
+            role="tablist"
+            aria-label="Import hub"
+            className="grid grid-cols-2 gap-1 rounded-xl border border-glass-border p-1 mt-3"
+          >
+            {(
+              [
+                { key: "import", label: "Import File" },
+                { key: "history", label: "History & Undo" },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                role="tab"
+                aria-selected={tab === t.key}
+                onClick={() => setTab(t.key)}
+                className={cn(
+                  "flex items-center justify-center gap-2 rounded-lg px-3 py-1.5 text-sm transition-colors",
+                  tab === t.key
+                    ? "bg-white/[0.09] text-foreground font-medium"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {t.label}
+                {t.key === "history" && activeBatches > 0 && (
+                  <span className="min-w-[1.25rem] px-1.5 py-0.5 rounded-full bg-primary/20 text-primary text-[10px] font-semibold tnum">
+                    {activeBatches}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
         </DialogHeader>
 
-        <div className="px-6 py-6 space-y-5 overflow-y-auto">
-          {isSandboxMode && <SandboxImportNotice />}
+        {tab === "history" ? (
+          <div className="px-6 py-5 overflow-y-auto">
+            <ImportHistoryPanel />
+          </div>
+        ) : (
+          <>
+            <div className="px-6 py-6 space-y-5 overflow-y-auto">
+              {isSandboxMode && <SandboxImportNotice />}
 
-          <ImportDropZone
-            accept={HUB_ACCEPT}
-            onFile={(f) => void handleFile(f)}
-            title="Drag & drop any statement or export"
-            hint="CSV or Excel (.xlsx) tradebooks and bank statements · CDSL/NSDL eCAS & CAMS/KFintech MF CAS PDFs"
-            readyFile={file}
-            readyHint="Click or drop to choose a different file"
-            disabled={isSandboxMode}
-          />
+              <ImportDropZone
+                accept={HUB_ACCEPT}
+                onFile={(f) => void handleFile(f)}
+                title="Drag & drop any statement or export"
+                hint="CSV or Excel (.xlsx) tradebooks and bank statements · CDSL/NSDL eCAS & CAMS/KFintech MF CAS PDFs"
+                readyFile={file}
+                readyHint="Click or drop to choose a different file"
+                disabled={isSandboxMode}
+              />
 
-          {detecting && (
-            <p className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" /> Working out what this file is…
-            </p>
-          )}
-
-          {detection && !detecting && (
-            <div className="rounded-2xl border border-glass-border bg-white/[0.03] p-4 space-y-3">
-              {detection.kind === "unsupported" ? (
-                <p className={`flex items-start gap-1.5 text-sm ${AMBER}`}>
-                  <TriangleAlert className="size-4 shrink-0 mt-0.5" /> {detection.reason}
+              {detecting && (
+                <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Loader2 className="size-4 animate-spin" /> Working out what this file is…
                 </p>
-              ) : (
-                <>
-                  {detectedKind && DetectedIcon ? (
-                    <div className="flex items-start gap-3">
-                      <div className="size-9 rounded-xl bg-primary/15 grid place-items-center shrink-0">
-                        <DetectedIcon className="size-4 text-primary" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium">
-                          {IMPORT_DESTINATIONS[detectedKind].label}
-                          <span className="text-muted-foreground font-normal">
-                            {" "}
-                            → {IMPORT_DESTINATIONS[detectedKind].hub}
-                          </span>
-                        </p>
-                        <p className="text-xs text-muted-foreground mt-0.5">
-                          {detection.kind !== "unknown" && detection.sheet && (
-                            <>Sheet “{detection.sheet}” · </>
-                          )}
-                          {detection.kind !== "unknown" && detection.rowCount !== null && (
-                            <>
-                              {detection.rowCount} row{detection.rowCount !== 1 ? "s" : ""} found
-                              ·{" "}
-                            </>
-                          )}
-                          {detection.reason}
-                        </p>
-                      </div>
-                    </div>
-                  ) : (
+              )}
+
+              {detection && !detecting && (
+                <div className="rounded-2xl border border-glass-border bg-white/[0.03] p-4 space-y-3">
+                  {detection.kind === "unsupported" ? (
                     <p className={`flex items-start gap-1.5 text-sm ${AMBER}`}>
                       <TriangleAlert className="size-4 shrink-0 mt-0.5" /> {detection.reason}
                     </p>
-                  )}
-
-                  {choices.length > 1 && (
-                    <div className="space-y-1.5">
-                      <p className="text-[11px] text-muted-foreground">
-                        {detectedKind ? "Not right? Import it as:" : "Import it as:"}
-                      </p>
-                      <div
-                        className="flex flex-wrap gap-1.5"
-                        role="radiogroup"
-                        aria-label="Import as"
-                      >
-                        {choices.map((k) => {
-                          const Icon = KIND_ICON[k];
-                          const active = choice === k;
-                          return (
-                            <button
-                              key={k}
-                              type="button"
-                              role="radio"
-                              aria-checked={active}
-                              onClick={() => setChoice(k)}
-                              className={cn(
-                                "inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border transition-colors",
-                                active
-                                  ? "border-primary/50 bg-primary/15 text-foreground"
-                                  : "border-glass-border text-muted-foreground hover:text-foreground hover:border-primary/40",
+                  ) : (
+                    <>
+                      {detectedKind && DetectedIcon ? (
+                        <div className="flex items-start gap-3">
+                          <div className="size-9 rounded-xl bg-primary/15 grid place-items-center shrink-0">
+                            <DetectedIcon className="size-4 text-primary" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium">
+                              {IMPORT_DESTINATIONS[detectedKind].label}
+                              <span className="text-muted-foreground font-normal">
+                                {" "}
+                                → {IMPORT_DESTINATIONS[detectedKind].hub}
+                              </span>
+                            </p>
+                            <p className="text-xs text-muted-foreground mt-0.5">
+                              {detection.kind !== "unknown" && detection.sheet && (
+                                <>Sheet “{detection.sheet}” · </>
                               )}
-                            >
-                              <Icon className="size-3.5" /> {IMPORT_DESTINATIONS[k].label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
+                              {detection.kind !== "unknown" && detection.rowCount !== null && (
+                                <>
+                                  {detection.rowCount} row{detection.rowCount !== 1 ? "s" : ""}{" "}
+                                  found ·{" "}
+                                </>
+                              )}
+                              {detection.reason}
+                            </p>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className={`flex items-start gap-1.5 text-sm ${AMBER}`}>
+                          <TriangleAlert className="size-4 shrink-0 mt-0.5" /> {detection.reason}
+                        </p>
+                      )}
+
+                      {choices.length > 1 && (
+                        <div className="space-y-1.5">
+                          <p className="text-[11px] text-muted-foreground">
+                            {detectedKind ? "Not right? Import it as:" : "Import it as:"}
+                          </p>
+                          <div
+                            className="flex flex-wrap gap-1.5"
+                            role="radiogroup"
+                            aria-label="Import as"
+                          >
+                            {choices.map((k) => {
+                              const Icon = KIND_ICON[k];
+                              const active = choice === k;
+                              return (
+                                <button
+                                  key={k}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={active}
+                                  onClick={() => setChoice(k)}
+                                  className={cn(
+                                    "inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border transition-colors",
+                                    active
+                                      ? "border-primary/50 bg-primary/15 text-foreground"
+                                      : "border-glass-border text-muted-foreground hover:text-foreground hover:border-primary/40",
+                                  )}
+                                >
+                                  <Icon className="size-3.5" /> {IMPORT_DESTINATIONS[k].label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </>
                   )}
-                </>
+                </div>
               )}
+
+              <div>
+                <PrivacyBadge>
+                  Detected 100% on-device — your file never leaves this browser
+                </PrivacyBadge>
+              </div>
             </div>
-          )}
 
-          <div>
-            <PrivacyBadge>
-              Detected 100% on-device — your file never leaves this browser
-            </PrivacyBadge>
-          </div>
-        </div>
-
-        <div className="px-6 py-4 border-t border-glass-border flex items-center justify-between gap-3 shrink-0">
-          <Button type="button" variant="outline" className="border-glass-border" onClick={close}>
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            onClick={handleContinue}
-            disabled={!file || !choice || detecting || isSandboxMode}
-            className="gradient-primary text-primary-foreground border-0 gap-2"
-          >
-            {choice ? `Continue to ${IMPORT_DESTINATIONS[choice].hub}` : "Continue"}
-            <ArrowRight className="size-4" />
-          </Button>
-        </div>
+            <div className="px-6 py-4 border-t border-glass-border flex items-center justify-between gap-3 shrink-0">
+              <Button
+                type="button"
+                variant="outline"
+                className="border-glass-border"
+                onClick={close}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                onClick={handleContinue}
+                disabled={!file || !choice || detecting || isSandboxMode}
+                className="gradient-primary text-primary-foreground border-0 gap-2"
+              >
+                {choice ? `Continue to ${IMPORT_DESTINATIONS[choice].hub}` : "Continue"}
+                <ArrowRight className="size-4" />
+              </Button>
+            </div>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );

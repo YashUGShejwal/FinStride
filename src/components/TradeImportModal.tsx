@@ -76,6 +76,7 @@ import {
   readImportSheets,
   SPREADSHEET_ACCEPT,
 } from "@/lib/importers/readImportFile";
+import { computeTradebookRollback } from "@/lib/importers/importHistory";
 import { inr, fmtDate } from "@/lib/format";
 import { Sensitive } from "@/components/Sensitive";
 import { ImportDropZone } from "@/components/import/ImportDropZone";
@@ -221,6 +222,7 @@ export function TradeImportModal({
 }) {
   const {
     trades, addTrades, closeTrade, brokerPartitions, blueprintSettings, enableFnoTracking, isSandboxMode,
+    recordImportBatch, partitionLabel,
   } = useStore();
 
   // Shared by the useState initializer AND resetAll — without a single
@@ -706,6 +708,11 @@ export function TradeImportModal({
     setImporting(true);
     await new Promise((r) => setTimeout(r, 60));
 
+    // Import history: every id this commit creates, plus a pre-close copy of
+    // every existing open trade it auto-closes — undo needs both.
+    const createdTradeIds: string[] = [];
+    const closedTradesBefore: Trade[] = [];
+
     if (selectedRoundTrips.length > 0) {
       // Created ALREADY CLOSED — status:"closed" plus the full exit shape —
       // via the same batch mutator as ordinary buys (addTrades now accepts
@@ -745,7 +752,7 @@ export function TradeImportModal({
             }
           : {}),
       }));
-      addTrades(entries);
+      createdTradeIds.push(...addTrades(entries).ids);
     }
 
     if (selectedBuys.length > 0) {
@@ -776,7 +783,7 @@ export function TradeImportModal({
             }
           : {}),
       }));
-      addTrades(entries);
+      createdTradeIds.push(...addTrades(entries).ids);
     }
 
     // Looped rather than a new batch mutator: import-driven closes are
@@ -785,15 +792,35 @@ export function TradeImportModal({
     // historical rows — addTrades exists for that volume difference, this
     // doesn't need the same treatment.
     for (const r of selectedCloses) {
-      closeTrade(r.matchedTradeId, "other", `Auto-closed from tradebook SELL (${r.rawSymbol})`.slice(0, 140), {
-        exitDate: r.dateISO,
-        exitPrice: r.price,
-        pnl: r.pnl,
-        netPnl: r.netPnl,
-        charges: r.charges,
-        closeExecutionId: executionFingerprint(r, partition),
-      });
+      const before = closeTrade(
+        r.matchedTradeId,
+        "other",
+        `Auto-closed from tradebook SELL (${r.rawSymbol})`.slice(0, 140),
+        {
+          exitDate: r.dateISO,
+          exitPrice: r.price,
+          pnl: r.pnl,
+          netPnl: r.netPnl,
+          charges: r.charges,
+          closeExecutionId: executionFingerprint(r, partition),
+        },
+      );
+      if (before) closedTradesBefore.push(before);
     }
+
+    recordImportBatch({
+      kind: "tradebook",
+      fileName,
+      sheetName,
+      sourceLabel: partitionLabel(partition),
+      summary: {
+        added: selectedRoundTrips.length + selectedBuys.length,
+        updated: 0,
+        closed: closedTradesBefore.length,
+        skipped: staged.length - selectedRoundTrips.length - selectedBuys.length - selectedCloses.length,
+      },
+      rollback: computeTradebookRollback({ createdTradeIds, closedTradesBefore }),
+    });
 
     setImporting(false);
     const parts: string[] = [];

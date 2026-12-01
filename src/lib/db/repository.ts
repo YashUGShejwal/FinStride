@@ -8,6 +8,7 @@
  */
 
 import type { FinStrideClient } from "./client";
+import type { DbImportBatchRow } from "./types";
 import type {
   AccountMode,
   BlueprintSettings,
@@ -483,6 +484,71 @@ export async function upsertPendingObligations(
     .upsert(pendingToRow(pending, yearMonth, userId), { onConflict: "user_id,year_month" });
   if (error) logFailure("upsertPendingObligations", error);
   return !error;
+}
+
+// ─── Writes: batch deletes (import undo) ───────────────────────────────────
+// One request per table instead of N single-row deletes — an undone
+// statement import can remove hundreds of ledger rows at once.
+export async function deleteTransactionRows(
+  client: FinStrideClient,
+  userId: string,
+  ids: string[],
+): Promise<boolean> {
+  if (ids.length === 0) return true;
+  const { error } = await client.from("cashflow_ledger").delete().in("id", ids).eq("user_id", userId);
+  if (error) logFailure("deleteTransactionRows", error);
+  return !error;
+}
+
+export async function deleteTradeRows(
+  client: FinStrideClient,
+  userId: string,
+  ids: string[],
+): Promise<boolean> {
+  if (ids.length === 0) return true;
+  const { error } = await client.from("swing_trades").delete().in("id", ids).eq("user_id", userId);
+  if (error) logFailure("deleteTradeRows", error);
+  return !error;
+}
+
+export async function deleteSnapshotRows(
+  client: FinStrideClient,
+  userId: string,
+  ids: string[],
+): Promise<boolean> {
+  if (ids.length === 0) return true;
+  const { error } = await client.from("portfolio_snapshots").delete().in("id", ids).eq("user_id", userId);
+  if (error) logFailure("deleteSnapshotRows", error);
+  return !error;
+}
+
+// ─── Import history (0009_import_batches — may not be applied yet) ─────────
+/**
+ * Raw upsert — returns the error instead of logging it, so the caller
+ * (saveImportBatchToCloud) can tell "table missing" (expected before
+ * migration 0009) from a real failure.
+ */
+export async function upsertImportBatchRow(
+  client: FinStrideClient,
+  row: DbImportBatchRow,
+): Promise<{ error: unknown }> {
+  const { error } = await client.from("import_batches").upsert(row);
+  return { error };
+}
+
+/** The user's recent import batches, or the error (a missing table is expected before 0009). */
+export async function fetchImportBatchRows(
+  client: FinStrideClient,
+  userId: string,
+  limit: number,
+): Promise<{ rows: DbImportBatchRow[] | null; error: unknown }> {
+  const { data, error } = await client
+    .from("import_batches")
+    .select("*")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  return { rows: error ? null : ((data ?? []) as DbImportBatchRow[]), error };
 }
 
 // ─── Writes: milestones ────────────────────────────────────────────────────

@@ -123,7 +123,7 @@ export function CsvImportDrawer({
 }) {
   const {
     transactions, addTransactions, accountModes, accountLabel,
-    incomeCategories, expenseCategories, isSandboxMode,
+    incomeCategories, expenseCategories, isSandboxMode, recordImportBatch,
   } = useStore();
 
   const [step, setStep] = useState<Step>("drop");
@@ -431,7 +431,16 @@ export function CsvImportDrawer({
         notes: `${r.cleanedNarration.slice(0, Math.max(0, NOTES_MAX - refSuffix.length))}${refSuffix}`,
       };
     });
-    addTransactions(txs);
+    const { ids } = addTransactions(txs);
+    // Import history: the created ids are the whole rollback for a statement.
+    recordImportBatch({
+      kind: "statement",
+      fileName,
+      sheetName,
+      sourceLabel: accountLabel(accountId),
+      summary: { added: ids.length, updated: 0, closed: 0, skipped: staged.length - selectedRows.length },
+      rollback: { kind: "statement", createdTransactionIds: ids },
+    });
     setImporting(false);
     toast.success(`Imported ${txs.length} transaction${txs.length !== 1 ? "s" : ""} into ${accountLabel(accountId)}`);
     onOpenChange(false);

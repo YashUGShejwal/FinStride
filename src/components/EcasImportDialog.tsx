@@ -23,6 +23,7 @@ import { toast } from "sonner";
 import { useStore, type BrokerPartition, type PartitionId } from "@/lib/store";
 import type { EcasHolding, EcasHoldingCategory, StatementKind } from "@/lib/parsers/ecasText";
 import type { MfScheme } from "@/lib/parsers/camsCasText";
+import { computeSnapshotRollback } from "@/lib/importers/importHistory";
 import { inr, pinToNoonUTC, todayLocalISO } from "@/lib/format";
 import { Sensitive } from "@/components/Sensitive";
 import { ImportDropZone } from "@/components/import/ImportDropZone";
@@ -94,8 +95,14 @@ export function EcasImportDialog({
    */
   initialFile?: File | null;
 }) {
-  const { brokerPartitions, partitionLabel, portfolioSnapshots, addPortfolioSnapshots, isSandboxMode } =
-    useStore();
+  const {
+    brokerPartitions,
+    partitionLabel,
+    portfolioSnapshots,
+    addPortfolioSnapshots,
+    isSandboxMode,
+    recordImportBatch,
+  } = useStore();
 
   const [step, setStep] = useState<Step>("upload");
   const [file, setFile] = useState<File | null>(null);
@@ -258,11 +265,28 @@ export function EcasImportDialog({
     }
     setCommitting(true);
     await new Promise((r) => setTimeout(r, 60)); // let the spinner paint before the sync batch write
-    addPortfolioSnapshots(
+    const { written, replaced } = addPortfolioSnapshots(
       snapshotEntries,
       isMfCas ? "Imported from CAMS/KFintech MF CAS" : "Imported from eCAS PDF",
       pinnedDate,
     );
+    // Import history: new snapshots are deleted on undo, overwritten
+    // (same date + partition) ones are restored to their prior value.
+    const kind = isMfCas ? "cams_cas" : "ecas";
+    const rollback = computeSnapshotRollback({ kind, before: replaced, written });
+    recordImportBatch({
+      kind,
+      fileName: file?.name ?? "statement.pdf",
+      sheetName: null,
+      sourceLabel: KIND_LABEL[statementKind],
+      summary: {
+        added: rollback.createdSnapshotIds.length,
+        updated: rollback.restoredSnapshots.length,
+        closed: 0,
+        skipped: staged.length - selectedRows.length,
+      },
+      rollback,
+    });
     setCommitting(false);
     const combined = selectedRows.length - snapshotEntries.length;
     toast.success(

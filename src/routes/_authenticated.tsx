@@ -9,7 +9,7 @@ import { getStoredAuthUser, useAuth } from "@/lib/auth";
 import { useStore } from "@/lib/store";
 import { inr } from "@/lib/format";
 import { useModKeyLabel } from "@/lib/platform";
-import { ShellActionsProvider, type ShellActions } from "@/lib/shellActions";
+import { ShellActionsProvider, type ImportHubTab, type ShellActions } from "@/lib/shellActions";
 import { cn } from "@/lib/utils";
 import { AffordabilitySimulatorModal } from "@/components/AffordabilitySimulatorModal";
 import { CommandPalette } from "@/components/CommandPalette";
@@ -134,6 +134,11 @@ function WorkstationShell() {
   const [hotkeysOpen, setHotkeysOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [importTab, setImportTab] = useState<ImportHubTab>("import");
+  const openImportHub = (tab: ImportHubTab = "import") => {
+    setImportTab(tab);
+    setImportOpen(true);
+  };
   const [affordOpen, setAffordOpen] = useState(false);
   const [stressOpen, setStressOpen] = useState(false);
   // Mount the lazy stress test on first open, then keep it mounted so its
@@ -148,7 +153,10 @@ function WorkstationShell() {
     () => ({
       openAffordability: () => setAffordOpen(true),
       openStressTest: () => setStressOpen(true),
-      openImportHub: () => setImportOpen(true),
+      openImportHub: (tab = "import") => {
+        setImportTab(tab);
+        setImportOpen(true);
+      },
     }),
     [],
   );
@@ -239,6 +247,7 @@ function WorkstationShell() {
         });
       } else if (key === "i") {
         e.preventDefault();
+        setImportTab("import");
         setImportOpen(true);
       } else if (key === "a") {
         e.preventDefault();
@@ -321,7 +330,7 @@ function WorkstationShell() {
             </button>
 
             <button
-              onClick={() => setImportOpen(true)}
+              onClick={() => openImportHub("import")}
               className="size-8 grid place-items-center rounded-lg border border-glass-border text-muted-foreground hover:text-foreground hover:bg-white/5 transition-colors"
               aria-label="Import a file"
               title="Import a file (I)"
@@ -431,12 +440,13 @@ function WorkstationShell() {
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
         onOpenTour={() => setTourOpen(true)}
-        onOpenImport={() => setImportOpen(true)}
+        onOpenImport={() => openImportHub("import")}
+        onOpenImportHistory={() => openImportHub("history")}
         onOpenAffordability={() => setAffordOpen(true)}
         onOpenStressTest={() => setStressOpen(true)}
       />
       <HotkeysModal open={hotkeysOpen} onOpenChange={setHotkeysOpen} />
-      <ImportHub open={importOpen} onOpenChange={setImportOpen} />
+      <ImportHub open={importOpen} onOpenChange={setImportOpen} initialTab={importTab} />
       <AffordabilitySimulatorModal open={affordOpen} onOpenChange={setAffordOpen} />
       {stressMounted && (
         <Suspense fallback={null}>
