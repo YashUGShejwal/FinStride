@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   Plus, Trash2, AlertTriangle, ShieldAlert, Lock,
   CheckCircle2, XCircle, MinusCircle, ChevronDown, ChevronUp,
@@ -26,6 +26,9 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
+
+// Lazy: the equity curve uses Recharts, which nothing else on /swing needs.
+const TradeEdgePanel = lazy(() => import("@/components/swing/TradeEdgePanel"));
 
 type SwingSearch = { action?: "add" | "import" };
 
@@ -262,14 +265,16 @@ function SwingPage() {
   const [editingTrade, setEditingTrade] = useState<Trade | null>(null);
   const positionsRipple = useGlowRipple();
 
-  // ── F&O Desk sub-view (only reachable when enableFnoTracking is on) ──────
-  const [deskView, setDeskView] = useState<"equity" | "fno">("equity");
+  // ── Desk sub-views: Equity Swing, F&O Desk (only when enableFnoTracking is
+  // on) and Edge Analytics (always) ──────────────────────────────────────────
+  const [deskView, setDeskView] = useState<"equity" | "fno" | "edge">("equity");
   // Derived rather than raw `deskView` everywhere below: if enableFnoTracking
   // gets turned off elsewhere (Settings) while this page is still mounted
   // with deskView==="fno", the toggle that would switch it back disappears
   // too (it's gated on enableFnoTracking) — without this fallback the page
-  // would render neither section, stuck on a view with no way out.
-  const effectiveDeskView = enableFnoTracking ? deskView : "equity";
+  // would render neither section, stuck on a view with no way out. "edge"
+  // hides every desk block below (they're all keyed to "equity"/"fno").
+  const effectiveDeskView = deskView === "fno" && !enableFnoTracking ? "equity" : deskView;
 
   // ── Closed-trade grouping (independent per desk view — F&O day-trading
   // review and equity swing review call for different default shapes) ──────
@@ -428,22 +433,30 @@ function SwingPage() {
         </div>
       </header>
 
-      {/* F&O Desk sub-view toggle — only reachable once the user opts in via Settings */}
-      {enableFnoTracking && (
-        <div className="inline-flex items-center gap-1 p-1 rounded-xl border border-glass-border bg-white/[0.03] w-fit">
+      {/* Desk sub-view toggle — F&O Desk only once the user opts in via Settings */}
+      <div
+        role="tablist"
+        aria-label="Swing desk view"
+        className="inline-flex items-center gap-1 p-1 rounded-xl border border-glass-border bg-white/[0.03] w-fit"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={effectiveDeskView === "equity"}
+          onClick={() => setDeskView("equity")}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all ${
+            effectiveDeskView === "equity"
+              ? "gradient-primary text-primary-foreground"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Equity Swing
+        </button>
+        {enableFnoTracking && (
           <button
             type="button"
-            onClick={() => setDeskView("equity")}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all ${
-              effectiveDeskView === "equity"
-                ? "gradient-primary text-primary-foreground"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            Equity Swing
-          </button>
-          <button
-            type="button"
+            role="tab"
+            aria-selected={effectiveDeskView === "fno"}
             onClick={() => setDeskView("fno")}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all ${
               effectiveDeskView === "fno"
@@ -456,7 +469,28 @@ function SwingPage() {
               <span className="ml-1.5 opacity-70">({fnoOpenTrades.length})</span>
             )}
           </button>
-        </div>
+        )}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={effectiveDeskView === "edge"}
+          onClick={() => setDeskView("edge")}
+          className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all ${
+            effectiveDeskView === "edge"
+              ? "gradient-primary text-primary-foreground"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Edge Analytics
+        </button>
+      </div>
+
+      {effectiveDeskView === "edge" && (
+        <Suspense
+          fallback={<div className="glass rounded-2xl p-10 text-center text-sm text-muted-foreground">Loading edge analytics…</div>}
+        >
+          <TradeEdgePanel trades={trades} />
+        </Suspense>
       )}
 
       {/* F&O violation banner */}

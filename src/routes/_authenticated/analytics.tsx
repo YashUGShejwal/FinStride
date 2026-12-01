@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   PieChart, Pie, Cell, ResponsiveContainer,
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
@@ -38,15 +38,31 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 
-type AnalyticsSearch = { action?: "add-snapshot" | "import" };
+/** Portfolio (default) | Capital Gains | Rebalancer. */
+type AnalyticsTab = "tax" | "rebalance";
+
+type AnalyticsSearch = { action?: "add-snapshot" | "import"; tab?: AnalyticsTab };
 
 export const Route = createFileRoute("/_authenticated/analytics")({
   validateSearch: (search: Record<string, unknown>): AnalyticsSearch => ({
     action:
       search.action === "add-snapshot" || search.action === "import" ? search.action : undefined,
+    tab: search.tab === "tax" || search.tab === "rebalance" ? search.tab : undefined,
   }),
   component: AnalyticsPage,
 });
+
+// Lazy: only rendered on their own tabs.
+const CapitalGainsPanel = lazy(() => import("@/components/analytics/CapitalGainsPanel"));
+const PortfolioRebalancerPanel = lazy(
+  () => import("@/components/analytics/PortfolioRebalancerPanel"),
+);
+
+const ANALYTICS_TABS: { value: AnalyticsTab | undefined; label: string }[] = [
+  { value: undefined, label: "Portfolio" },
+  { value: "tax", label: "Capital Gains & Tax" },
+  { value: "rebalance", label: "Rebalancer & SIP Router" },
+];
 
 // ─── Colour palette per snapshot target ─────────────────────────────────────
 // One ordered palette, cycled by a target's canonical position (see
@@ -266,19 +282,21 @@ function AnalyticsPage() {
   // re-trigger: ?action=add-snapshot (palette) opens the snapshot dialog;
   // ?action=import (ImportHub hand-off, palette "Import eCAS / MF CAS") opens
   // the CAS importer with the hub's PDF attached when there is one.
-  const { action } = Route.useSearch();
+  const { action, tab } = Route.useSearch();
   const nav = useNavigate({ from: Route.fullPath });
   useEffect(() => {
+    // Clear only the one-shot intent; `tab` is a real view state and stays.
+    const clearAction = () => void nav({ search: (prev) => ({ ...prev, action: undefined }), replace: true });
     if (action === "add-snapshot") {
       setAddSnapshotOpen(true);
-      void nav({ search: {}, replace: true });
+      clearAction();
     } else if (action === "import") {
       // takeImportFile is take-once — a StrictMode re-run gets null and must
       // not overwrite the file the first run already set.
       const file = takeImportFile("ecas");
       if (file) setHandoffFile(file);
       setEcasOpen(true);
-      void nav({ search: {}, replace: true });
+      clearAction();
     }
   }, [action, nav]);
 
@@ -497,6 +515,41 @@ function AnalyticsPage() {
         initialTargetId={presetTargetId}
       />
 
+      <div
+        role="tablist"
+        aria-label="Analytics view"
+        className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl border border-glass-border bg-white/[0.03] w-fit max-w-full"
+      >
+        {ANALYTICS_TABS.map((t) => {
+          const active = tab === t.value;
+          return (
+            <button
+              key={t.label}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => void nav({ search: (prev) => ({ ...prev, tab: t.value }), replace: true })}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                active ? "gradient-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {tab !== undefined && (
+        <Suspense
+          fallback={<div className="glass rounded-2xl p-10 text-center text-sm text-muted-foreground">Loading…</div>}
+        >
+          {tab === "tax" && <CapitalGainsPanel />}
+          {tab === "rebalance" && <PortfolioRebalancerPanel />}
+        </Suspense>
+      )}
+
+      {tab === undefined && (
+      <>
       {/* ── Snapshot freshness banner ────────────────────────────────────── */}
       {mounted && (
         <section className="glass rounded-2xl p-4 space-y-3">
@@ -856,6 +909,8 @@ function AnalyticsPage() {
 
       {/* ── Snapshot history ────────────────────────────────────────────────── */}
       <SnapshotHistorySection />
+      </>
+      )}
     </div>
   );
 }

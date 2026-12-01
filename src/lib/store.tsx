@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { getDemoSnapshot } from "@/lib/demoData";
 import { isRunningStandalone, type BeforeInstallPromptEvent } from "@/lib/platform";
+import { LOCAL_SETTING_KEYS } from "@/lib/localSettings";
 import {
   hasUnsyncedWrites,
   PENDING_WRITES_KEY,
@@ -1419,6 +1420,8 @@ const ALL_LOCAL_KEYS = [
   TR_KEY,
   SNAP_KEY,
   IMPORT_BATCHES_KEY,
+  // Analytics panel preferences (tax assumptions, rebalance targets).
+  ...LOCAL_SETTING_KEYS,
   GRIND_KEY,
   BLUEPRINT_KEY,
   CATEGORIES_KEY,
