@@ -257,7 +257,11 @@ describe("next-month actions", () => {
     expect(sc.actions[1].text).toBe(
       "Top up liquid cash by ₹1,90,000 to reach 6 months of fixed costs (1.3 today).",
     );
-    expect(sc.actions[2]).toMatchObject({ hub: "cashflow", tab: "autopilot" });
+    expect(sc.actions[2]).toMatchObject({
+      hub: "cashflow",
+      tab: "autopilot",
+      text: "Rein in Dining: ₹5,000 over its 3-month average (+125%).",
+    });
   });
 
   it("Q4: an LTCG cliff beats the unused-exemption nudge; nothing else to say", () => {

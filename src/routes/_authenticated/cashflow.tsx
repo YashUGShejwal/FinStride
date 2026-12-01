@@ -116,6 +116,8 @@ function CashflowPage() {
             <button
               key={t.key}
               onClick={() => setTab(t.key)}
+              aria-label={t.label}
+              aria-pressed={active}
               className={cnSegment(active)}
             >
               {active && (

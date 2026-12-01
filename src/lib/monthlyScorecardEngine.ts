@@ -524,7 +524,7 @@ export function computeMonthlyScorecard(input: ScorecardInput): MonthlyScorecard
     actions.push({
       id: creep.id,
       priority: 80,
-      text: `Rein in ${creep.category}: ${inr(creep.impactRs)} over its 3-month average (${signedPct(creep.changePct ?? 0)}).`,
+      text: `Rein in ${creep.category}: ${inr(creep.impactRs)} over its ${creep.baselineMonths ?? 3}-month average (+${Math.round(creep.changePct ?? 0)}%).`,
       hub: "cashflow",
       tab: "autopilot",
     });

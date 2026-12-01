@@ -123,6 +123,8 @@ export type Anomaly = {
   baseline?: number;
   current?: number;
   changePct?: number;
+  /** Creep only: how many prior active months the average covers (2 or 3). */
+  baselineMonths?: number;
 };
 
 export type CashflowAnalysis = {
@@ -310,6 +312,7 @@ function detectCategoryCreep(
       baseline: round2(avg),
       current: round2(current),
       changePct: round2(pct),
+      baselineMonths: active.length,
     });
   }
   return out;

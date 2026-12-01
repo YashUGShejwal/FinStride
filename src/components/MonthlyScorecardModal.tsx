@@ -7,7 +7,7 @@
  * first open (M, the palette, or the Dashboard's "Monthly Review →").
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowRight,
@@ -70,6 +70,36 @@ const nextMonth = (m: string) => {
   const d = new Date(Date.UTC(y, mo, 1));
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 };
+
+/**
+ * Clipboard API first; where clipboard-write is denied (some embedded
+ * webviews) fall back to a hidden textarea + execCommand("copy"). The
+ * textarea goes inside the dialog so its focus trap doesn't fight the
+ * selection.
+ */
+async function copyText(text: string, host: HTMLElement | null): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // fall through to the legacy path
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.setAttribute("aria-hidden", "true");
+  Object.assign(ta.style, { position: "fixed", top: "0", left: "0", opacity: "0" });
+  (host ?? document.body).appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  ta.remove();
+  return ok;
+}
 
 /** In a month's first week the review defaults to the month that just closed. */
 const JUST_CLOSED_DAYS = 7;
@@ -187,13 +217,13 @@ export function MonthlyScorecardModal({
     }
   };
 
+  const footerRef = useRef<HTMLDivElement>(null);
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(formatScorecardMarkdown(scorecard));
+    if (await copyText(formatScorecardMarkdown(scorecard), footerRef.current)) {
       setCopied(true);
       toast.success(`${scorecard.monthLabel} review copied as Markdown`);
       setTimeout(() => setCopied(false), 2_000);
-    } catch {
+    } else {
       toast.error("Couldn't reach the clipboard — check the browser's permission");
     }
   };
@@ -411,13 +441,16 @@ export function MonthlyScorecardModal({
           </div>
         </div>
 
-        <div className="border-t border-glass-border px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <p className="text-[11px] text-muted-foreground min-w-0 flex-1">
+        <div
+          ref={footerRef}
+          className="border-t border-glass-border px-4 sm:px-6 py-3 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 shrink-0"
+        >
+          <p className="text-[11px] text-muted-foreground min-w-0 sm:flex-1 text-center sm:text-left">
             Estimates from your logged data — not financial advice.
           </p>
           <Button
             onClick={() => void copy()}
-            className="gradient-primary text-primary-foreground border-0 gap-2 shrink-0"
+            className="gradient-primary text-primary-foreground border-0 gap-2 shrink-0 w-full sm:w-auto"
           >
             {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
             {copied ? "Copied!" : "Copy Markdown Summary"}
