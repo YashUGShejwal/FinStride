@@ -1,9 +1,9 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { motion } from "framer-motion";
 import {
   Search, Plus, Trash2, ArrowUpRight, ArrowDownRight, FileSpreadsheet,
-  CheckSquare, Square, CreditCard, CalendarCheck, ListChecks, BookOpenText,
+  CheckSquare, Square, CreditCard, CalendarCheck, ListChecks, BookOpenText, Radar,
 } from "lucide-react";
 import { CsvImportDrawer } from "@/components/CsvImportDrawer";
 import { takeImportFile } from "@/lib/importers/handoff";
@@ -21,21 +21,30 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 
-type CashflowTab = "ledger" | "obligations";
+type CashflowTab = "ledger" | "obligations" | "autopilot";
 type CashflowSearch = { tab?: CashflowTab; action?: "add" | "import" };
 
 export const Route = createFileRoute("/_authenticated/cashflow")({
   validateSearch: (search: Record<string, unknown>): CashflowSearch => ({
     tab:
-      search.tab === "obligations" ? "obligations" : search.tab === "ledger" ? "ledger" : undefined,
+      search.tab === "obligations" || search.tab === "ledger" || search.tab === "autopilot"
+        ? search.tab
+        : undefined,
     action: search.action === "add" || search.action === "import" ? search.action : undefined,
   }),
   component: CashflowPage,
 });
 
-const TABS: { key: CashflowTab; label: string; icon: typeof ListChecks }[] = [
-  { key: "ledger", label: "Ledger", icon: BookOpenText },
-  { key: "obligations", label: "Obligations & Dues", icon: ListChecks },
+// Lazy: the recurring detector and anomaly engines only load on their tab.
+const CashflowAutopilotPanel = lazy(
+  () => import("@/components/cashflow/CashflowAutopilotPanel"),
+);
+
+/** `short` is the phone label — three full labels don't fit a 375px row. */
+const TABS: { key: CashflowTab; label: string; short: string; icon: typeof ListChecks }[] = [
+  { key: "ledger", label: "Ledger", short: "Ledger", icon: BookOpenText },
+  { key: "obligations", label: "Obligations & Dues", short: "Dues", icon: ListChecks },
+  { key: "autopilot", label: "Autopilot & Radar", short: "Autopilot", icon: Radar },
 ];
 
 function CashflowPage() {
@@ -117,7 +126,8 @@ function CashflowPage() {
                 />
               )}
               <Icon className="size-4 relative z-10" />
-              <span className="relative z-10">{t.label}</span>
+              <span className="relative z-10 sm:hidden">{t.short}</span>
+              <span className="relative z-10 hidden sm:inline">{t.label}</span>
             </button>
           );
         })}
@@ -125,8 +135,18 @@ function CashflowPage() {
 
       {activeTab === "ledger" ? (
         <LedgerSection openFormSignal={openFormSignal} />
-      ) : (
+      ) : activeTab === "obligations" ? (
         <ObligationsSection />
+      ) : (
+        <Suspense
+          fallback={
+            <div className="glass rounded-2xl p-10 text-center text-sm text-muted-foreground">
+              Loading…
+            </div>
+          }
+        >
+          <CashflowAutopilotPanel />
+        </Suspense>
       )}
     </div>
   );
@@ -134,7 +154,7 @@ function CashflowPage() {
 
 function cnSegment(active: boolean) {
   return [
-    "relative flex items-center gap-2 px-4 py-2 rounded-lg text-sm transition-colors",
+    "relative flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-sm transition-colors",
     active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
   ].join(" ");
 }

@@ -1420,7 +1420,7 @@ const ALL_LOCAL_KEYS = [
   TR_KEY,
   SNAP_KEY,
   IMPORT_BATCHES_KEY,
-  // Analytics panel preferences (tax assumptions, rebalance targets).
+  // Panel preferences (tax assumptions, rebalance targets, autopilot dismissals).
   ...LOCAL_SETTING_KEYS,
   GRIND_KEY,
   BLUEPRINT_KEY,

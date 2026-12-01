@@ -1,16 +1,36 @@
 /**
- * Small per-device preferences for the analytics panels (tax assumptions,
- * rebalance targets) — localStorage only, no DB migration. Every key here is
- * listed in the store's ALL_LOCAL_KEYS, so a tenant switch or "Delete All
- * Data" wipes them along with the rest of the local cache.
+ * Small per-device preferences for the analytics and cashflow panels (tax
+ * assumptions, rebalance targets, ignored recurring streams, dismissed
+ * anomalies) — localStorage only, no DB migration. Every key here is listed
+ * in the store's ALL_LOCAL_KEYS, so a tenant switch or "Delete All Data"
+ * wipes them along with the rest of the local cache.
  */
 
 import { useCallback, useEffect, useState } from "react";
 
 export const TAX_ASSUMPTIONS_KEY = "finstride.taxAssumptions";
 export const REBALANCE_SETTINGS_KEY = "finstride.rebalanceSettings";
+/** Recurring-stream keys the user chose to ignore (Cashflow → Autopilot & Radar). */
+export const DISMISSED_RECURRING_KEY = "finstride.autopilot.dismissedStreams";
+/** Anomaly ids the user dismissed (Cashflow → Autopilot & Radar). */
+export const DISMISSED_ANOMALIES_KEY = "finstride.autopilot.dismissedAnomalies";
 
-export const LOCAL_SETTING_KEYS = [TAX_ASSUMPTIONS_KEY, REBALANCE_SETTINGS_KEY] as const;
+export const LOCAL_SETTING_KEYS = [
+  TAX_ASSUMPTIONS_KEY,
+  REBALANCE_SETTINGS_KEY,
+  DISMISSED_RECURRING_KEY,
+  DISMISSED_ANOMALIES_KEY,
+] as const;
+
+/** Most ids a dismissal list keeps (oldest dropped first). */
+const MAX_DISMISSED_IDS = 500;
+
+/** A persisted list of dismissed ids: strings only, de-duplicated, capped. */
+export function normalizeIdList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const ids = [...new Set(raw.filter((v): v is string => typeof v === "string" && v !== ""))];
+  return ids.slice(-MAX_DISMISSED_IDS);
+}
 
 export function readLocalSetting<T>(key: string, normalize: (raw: unknown) => T): T {
   try {

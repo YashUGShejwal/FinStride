@@ -249,6 +249,15 @@ describe("cadence and tolerance", () => {
     );
     expect(r.streams).toEqual([]);
   });
+
+  it("a manual monthly lump in a spending category isn't a recurring bill", () => {
+    const lump = (d: string, amt: number) => tx(d, "expense", amt, undefined, "Groceries");
+    const r = run(
+      [lump("2026-09-07", 8_800), lump("2026-10-07", 9_200), lump("2026-11-07", 9_500)],
+      "2026-11-20",
+    );
+    expect(r.streams).toEqual([]);
+  });
 });
 
 describe("status transitions", () => {

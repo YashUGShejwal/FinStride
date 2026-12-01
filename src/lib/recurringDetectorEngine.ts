@@ -561,8 +561,11 @@ export function detectRecurring(input: {
     const chrono = [...g.pts].sort(byDay);
     const groupGaps = chrono.slice(1).map((p, i) => p.day - chrono[i].day);
     // A merchant hit several times a month (groceries, cabs) can produce a
-    // chance ~30-day amount cluster — only trust recognised kinds there.
+    // chance ~30-day amount cluster — only trust recognised kinds there. A
+    // bare category (manual rows, no narration) is weak evidence too: one
+    // monthly "Groceries" lump isn't a subscription.
     const busy = median(groupGaps) < 20;
+    const weak = busy || g.fingerprint.startsWith("#");
 
     const candidates: { pts: Cluster; latest: Cluster; cadence: Cadence }[] = [];
     const spare: Pt[] = [];
@@ -587,7 +590,7 @@ export function detectRecurring(input: {
 
     const built = candidates
       .map((c) => buildStream(g.fingerprint, g.direction, c.pts, c.latest, c.cadence, today, spare))
-      .filter((d) => !(busy && d.stream.kind === "other"));
+      .filter((d) => !(weak && d.stream.kind === "other"));
     // Concurrent streams in one group carry their amount in the key — and
     // their day of month too when two share an amount.
     const amountOf = (d: Draft) => Math.round(d.stream.typicalAmount);

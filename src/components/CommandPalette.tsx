@@ -2,7 +2,7 @@ import { useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   LayoutDashboard, Wallet, TrendingUp, PieChart, Rocket, Settings, User,
   Plus, Camera, Download, Eye, EyeOff, HelpCircle, Sparkles, FileUp, FileSpreadsheet, FileLock2, Scale,
-  LifeBuoy, History, Receipt, Shuffle,
+  LifeBuoy, History, Receipt, Shuffle, Radar,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
@@ -162,6 +162,19 @@ export function CommandPalette({
             }
           >
             <Shuffle /> Portfolio Rebalancer &amp; SIP Router
+          </CommandItem>
+          <CommandItem
+            onSelect={() =>
+              run(() =>
+                nav({
+                  to: "/cashflow",
+                  search: { tab: "autopilot" },
+                  replace: path.startsWith("/cashflow"),
+                }),
+              )
+            }
+          >
+            <Radar /> Cashflow Autopilot &amp; Anomaly Radar
           </CommandItem>
           <CommandItem onSelect={() => run(onOpenImport)}>
             <FileUp /> Import a File…

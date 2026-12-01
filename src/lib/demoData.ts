@@ -90,6 +90,50 @@ function demoTransactions(): Transaction[] {
   ];
 }
 
+/**
+ * The same recurring lines one and two months back (30-day steps, so the
+ * cadence reads as monthly wherever "today" falls), so Cashflow → Autopilot &
+ * Radar and the Monthly Scorecard have history to find streams, drift and
+ * spending creep in. Appended after the current month — the ledger and the
+ * Dashboard's "recent" list stay newest-first.
+ */
+function demoHistory(): Transaction[] {
+  const rows: Transaction[] = [];
+  for (const k of [1, 2] as const) {
+    const back = 30 * k;
+    const pick = (a: number, b: number) => (k === 1 ? a : b);
+    const line = (
+      key: string,
+      days: number,
+      type: Transaction["type"],
+      category: string,
+      amount: number,
+      notes?: string,
+    ): Transaction => ({
+      id: `demo-tx-${key}-m${k}`,
+      date: daysAgoISO(days + back),
+      type,
+      category,
+      account: category === "Dining" || category === "Fuel" ? "UPI" : "Bank Account",
+      amount,
+      tags: [],
+      ...(notes ? { notes } : {}),
+    });
+    rows.push(
+      line("salary", 4, "income", "Salary", 180_000),
+      line("rent", 3, "expense", "Rent", 32_000),
+      line("utilities", 6, "expense", "Utilities", pick(3_650, 3_920)),
+      line("emi", 6, "expense", "Loan/EMI", 9_000),
+      line("sip", 6, "expense", "Capital Transfer (Out)", 50_000, "Groww MF SIP"),
+      line("subscriptions", 5, "expense", "Subscriptions", 1_499),
+      line("groceries", 7, "expense", "Groceries", pick(8_800, 9_200)),
+      line("dining", 10, "expense", "Dining", pick(4_200, 4_600)),
+      line("fuel", 11, "expense", "Fuel", pick(3_900, 4_100)),
+    );
+  }
+  return rows;
+}
+
 function demoTrades(): Trade[] {
   return [
     // Equity swing — win
@@ -261,7 +305,7 @@ function demoMilestones(): Milestone[] {
 /** The full mock bundle InteractiveTour's auto-sandbox activation injects into the store. */
 export function getDemoSnapshot(): DemoSnapshot {
   return {
-    transactions: demoTransactions(),
+    transactions: [...demoTransactions(), ...demoHistory()],
     trades: demoTrades(),
     portfolioSnapshots: demoPortfolioSnapshots(),
     blueprintSettings: DEMO_BLUEPRINT,
