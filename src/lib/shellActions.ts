@@ -12,6 +12,7 @@ export type ShellActions = {
   openAffordability: () => void;
   openStressTest: () => void;
   openImportHub: (tab?: ImportHubTab) => void;
+  openMonthlyReview: () => void;
 };
 
 const noop = () => {};
@@ -20,6 +21,7 @@ const ShellActionsContext = createContext<ShellActions>({
   openAffordability: noop,
   openStressTest: noop,
   openImportHub: noop,
+  openMonthlyReview: noop,
 });
 
 export const ShellActionsProvider = ShellActionsContext.Provider;

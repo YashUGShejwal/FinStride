@@ -1,6 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo } from "react";
-import { ArrowDownRight, ArrowUpRight, Wallet, TrendingUp, Shield, Activity } from "lucide-react";
+import {
+  ArrowDownRight, ArrowUpRight, Wallet, TrendingUp, Shield, Activity, ClipboardCheck,
+} from "lucide-react";
 import { useShellActions } from "@/lib/shellActions";
 import { useStore } from "@/lib/store";
 import { inr, fmtDate } from "@/lib/format";
@@ -16,7 +18,7 @@ const TRANSFER_CATS = new Set(["Capital Transfer (In)", "Capital Transfer (Out)"
 
 function Dashboard() {
   const { transactions, trades, blueprintSettings, accountLabel } = useStore();
-  const { openStressTest } = useShellActions();
+  const { openStressTest, openMonthlyReview } = useShellActions();
 
   const stats = useMemo(() => {
     // Capital transfers are excluded from operational income/expense — they only move money
@@ -32,12 +34,22 @@ function Dashboard() {
 
   return (
     <div className="space-y-6">
-      <header>
-        <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Glance Hub</p>
-        <h1 className="text-3xl md:text-4xl font-display font-semibold tracking-tight mt-1">
-          Your <span className="text-gradient">runway</span> at a glance
-        </h1>
-        <p className="text-sm text-muted-foreground mt-2">Blueprint-enforced cashflow + disciplined swing trading.</p>
+      <header className="flex items-start justify-between gap-4 flex-wrap">
+        <div>
+          <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Glance Hub</p>
+          <h1 className="text-3xl md:text-4xl font-display font-semibold tracking-tight mt-1">
+            Your <span className="text-gradient">runway</span> at a glance
+          </h1>
+          <p className="text-sm text-muted-foreground mt-2">Blueprint-enforced cashflow + disciplined swing trading.</p>
+        </div>
+        <button
+          type="button"
+          onClick={openMonthlyReview}
+          title="Monthly financial scorecard (M)"
+          className="flex items-center gap-2 h-10 px-4 rounded-xl border border-glass-border glass text-sm text-muted-foreground hover:text-foreground hover:border-primary/40 transition-colors shrink-0"
+        >
+          <ClipboardCheck className="size-4 text-primary" /> Monthly Review →
+        </button>
       </header>
 
       {/* KPI Cards */}

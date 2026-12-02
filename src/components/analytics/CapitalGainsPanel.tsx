@@ -10,10 +10,10 @@ import { useMemo, useState } from "react";
 import { AlertTriangle, ChevronDown, Hourglass, Landmark, Receipt, Wallet } from "lucide-react";
 import {
   computeCapitalGains,
-  DEFAULT_TAX_ASSUMPTIONS,
   GAIN_BUCKET_LABEL,
   LTCG_RADAR_WINDOW_DAYS,
   ltcgCliffRadar,
+  normalizeTaxAssumptions,
   TAX_RULES,
   type BucketBreakdown,
   type GainBucket,
@@ -42,18 +42,6 @@ const DATE_FMT = new Intl.DateTimeFormat("en-IN", {
 const fmtDay = (day: string) => DATE_FMT.format(new Date(`${day}T00:00:00Z`));
 const signed = (n: number) => `${n >= 0 ? "+" : "−"}${inr(Math.abs(n))}`;
 
-function normalizeAssumptions(raw: unknown): TaxAssumptions {
-  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  const num = (v: unknown, d: number) =>
-    typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : d;
-  return {
-    slabRatePct: Math.min(100, num(r.slabRatePct, DEFAULT_TAX_ASSUMPTIONS.slabRatePct)),
-    broughtForwardStcl: num(r.broughtForwardStcl, 0),
-    broughtForwardLtcl: num(r.broughtForwardLtcl, 0),
-    otherEquityLtcg: num(r.otherEquityLtcg, 0),
-  };
-}
-
 function rateLabel(bucket: GainBucket, slab: number): string {
   switch (bucket) {
     case "stcg":
@@ -69,7 +57,10 @@ export default function CapitalGainsPanel() {
   const { trades, isSandboxMode } = useStore();
   const today = todayLocalISO();
   const currentFy = financialYearOf(today);
-  const [assumptions, setAssumptions] = useLocalSetting(TAX_ASSUMPTIONS_KEY, normalizeAssumptions);
+  const [assumptions, setAssumptions] = useLocalSetting(
+    TAX_ASSUMPTIONS_KEY,
+    normalizeTaxAssumptions,
+  );
   const [showInputs, setShowInputs] = useState(false);
 
   const fys = useMemo(

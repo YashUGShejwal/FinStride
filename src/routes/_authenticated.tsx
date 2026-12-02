@@ -29,6 +29,10 @@ import {
 const EmergencyStressTestModal = lazy(() =>
   import("@/components/EmergencyStressTestModal").then((m) => ({ default: m.EmergencyStressTestModal })),
 );
+// Lazy for the same reason: the scorecard pulls in every analysis engine.
+const MonthlyScorecardModal = lazy(() =>
+  import("@/components/MonthlyScorecardModal").then((m) => ({ default: m.MonthlyScorecardModal })),
+);
 
 export const Route = createFileRoute("/_authenticated")({
   beforeLoad: () => {
@@ -147,6 +151,11 @@ function WorkstationShell() {
   useEffect(() => {
     if (stressOpen) setStressMounted(true);
   }, [stressOpen]);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewMounted, setReviewMounted] = useState(false);
+  useEffect(() => {
+    if (reviewOpen) setReviewMounted(true);
+  }, [reviewOpen]);
 
   // Global tools pages can open from their own buttons (see shellActions.ts).
   const shellActions = useMemo<ShellActions>(
@@ -157,6 +166,7 @@ function WorkstationShell() {
         setImportTab(tab);
         setImportOpen(true);
       },
+      openMonthlyReview: () => setReviewOpen(true),
     }),
     [],
   );
@@ -172,7 +182,7 @@ function WorkstationShell() {
   // Global keyboard bindings — Cmd/Ctrl+K → palette, Cmd/Ctrl+Shift+P →
   // stealth, N/T/S → quick-log a transaction/trade/snapshot, I → import a
   // file, A → "Can I afford this?", E → emergency-fund stress test,
-  // ? → this cheat sheet. Read through refs so the listener is attached exactly
+  // M → monthly financial scorecard, ? → this cheat sheet. Read through refs so the listener is attached exactly
   // once: the store's context value (and nav's identity) can change on
   // renders this effect shouldn't re-subscribe for.
   const toggleStealthRef = useRef(toggleStealthMode);
@@ -255,6 +265,9 @@ function WorkstationShell() {
       } else if (key === "e") {
         e.preventDefault();
         setStressOpen(true);
+      } else if (key === "m") {
+        e.preventDefault();
+        setReviewOpen(true);
       } else if (key === "?") {
         e.preventDefault();
         setHotkeysOpen(true);
@@ -444,6 +457,7 @@ function WorkstationShell() {
         onOpenImportHistory={() => openImportHub("history")}
         onOpenAffordability={() => setAffordOpen(true)}
         onOpenStressTest={() => setStressOpen(true)}
+        onOpenMonthlyReview={() => setReviewOpen(true)}
       />
       <HotkeysModal open={hotkeysOpen} onOpenChange={setHotkeysOpen} />
       <ImportHub open={importOpen} onOpenChange={setImportOpen} initialTab={importTab} />
@@ -451,6 +465,11 @@ function WorkstationShell() {
       {stressMounted && (
         <Suspense fallback={null}>
           <EmergencyStressTestModal open={stressOpen} onOpenChange={setStressOpen} />
+        </Suspense>
+      )}
+      {reviewMounted && (
+        <Suspense fallback={null}>
+          <MonthlyScorecardModal open={reviewOpen} onOpenChange={setReviewOpen} />
         </Suspense>
       )}
       <OnboardingWizard />

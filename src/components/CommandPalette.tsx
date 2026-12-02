@@ -2,7 +2,7 @@ import { useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   LayoutDashboard, Wallet, TrendingUp, PieChart, Rocket, Settings, User,
   Plus, Camera, Download, Eye, EyeOff, HelpCircle, Sparkles, FileUp, FileSpreadsheet, FileLock2, Scale,
-  LifeBuoy, History, Receipt, Shuffle,
+  LifeBuoy, History, Receipt, Shuffle, Radar, ClipboardCheck,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useStore } from "@/lib/store";
@@ -25,6 +25,7 @@ export function CommandPalette({
   onOpenImportHistory,
   onOpenAffordability,
   onOpenStressTest,
+  onOpenMonthlyReview,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -38,6 +39,8 @@ export function CommandPalette({
   onOpenAffordability: () => void;
   /** Opens the emergency-fund stress test — owned by the authenticated layout. */
   onOpenStressTest: () => void;
+  /** Opens the monthly financial scorecard — owned by the authenticated layout. */
+  onOpenMonthlyReview: () => void;
 }) {
   const nav = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
@@ -141,6 +144,10 @@ export function CommandPalette({
             <LifeBuoy /> Emergency Fund Zero-Income Stress Test
             <CommandShortcut>E</CommandShortcut>
           </CommandItem>
+          <CommandItem onSelect={() => run(onOpenMonthlyReview)}>
+            <ClipboardCheck /> Monthly Financial Scorecard
+            <CommandShortcut>M</CommandShortcut>
+          </CommandItem>
           <CommandItem
             onSelect={() =>
               run(() =>
@@ -162,6 +169,19 @@ export function CommandPalette({
             }
           >
             <Shuffle /> Portfolio Rebalancer &amp; SIP Router
+          </CommandItem>
+          <CommandItem
+            onSelect={() =>
+              run(() =>
+                nav({
+                  to: "/cashflow",
+                  search: { tab: "autopilot" },
+                  replace: path.startsWith("/cashflow"),
+                }),
+              )
+            }
+          >
+            <Radar /> Cashflow Autopilot &amp; Anomaly Radar
           </CommandItem>
           <CommandItem onSelect={() => run(onOpenImport)}>
             <FileUp /> Import a File…

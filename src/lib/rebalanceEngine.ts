@@ -53,6 +53,58 @@ export const REBALANCE_PRESETS: Record<RebalancePreset, { label: string; weights
   };
 
 export const DEFAULT_DRIFT_THRESHOLD_PCT = 5;
+
+// ─── Saved settings (localSettings REBALANCE_SETTINGS_KEY) ──────────────────
+export type RebalanceMode = "sip" | "full";
+
+export type RebalanceSettings = {
+  preset: RebalancePreset | "custom";
+  weights: TargetWeights;
+  driftThresholdPct: number;
+  mode: RebalanceMode;
+};
+
+export const DEFAULT_REBALANCE_PRESET: RebalancePreset = "balanced";
+export const REBALANCE_PRESET_ORDER: readonly RebalancePreset[] = [
+  "growth",
+  "balanced",
+  "conservative",
+];
+
+/** The preset these weights spell out, if any — typing 45/35/10/10 lights up "Growth". */
+export function presetFor(weights: TargetWeights): RebalanceSettings["preset"] {
+  return (
+    REBALANCE_PRESET_ORDER.find((p) =>
+      ASSET_BUCKETS.every((b) => REBALANCE_PRESETS[p].weights[b] === weights[b]),
+    ) ?? "custom"
+  );
+}
+
+/** A stored settings blob → valid settings (Balanced / ±5% / SIP route by default). */
+export function normalizeRebalanceSettings(raw: unknown): RebalanceSettings {
+  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const fallback = REBALANCE_PRESETS[DEFAULT_REBALANCE_PRESET].weights;
+  const rw =
+    r.weights && typeof r.weights === "object" ? (r.weights as Record<string, unknown>) : null;
+  const weights = { ...fallback };
+  if (rw) {
+    for (const b of ASSET_BUCKETS) {
+      const v = rw[b];
+      weights[b] =
+        typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100 ? v : fallback[b];
+    }
+  }
+  const t = r.driftThresholdPct;
+  return {
+    preset: presetFor(weights),
+    weights,
+    driftThresholdPct:
+      typeof t === "number" && Number.isFinite(t) && t > 0 && t <= 50
+        ? t
+        : DEFAULT_DRIFT_THRESHOLD_PCT,
+    mode: r.mode === "full" ? "full" : "sip",
+  };
+}
 /** Months-to-balance gives up (returns null) beyond this many monthly contributions. */
 export const MAX_SIMULATED_MONTHS = 600;
 

@@ -40,6 +40,7 @@ export function HotkeysModal({
       keys: [
         { keys: ["A"], label: "Can I afford this? simulator" },
         { keys: ["E"], label: "Emergency fund stress test" },
+        { keys: ["M"], label: "Monthly financial scorecard" },
       ],
     },
   ];

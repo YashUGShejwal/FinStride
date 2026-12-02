@@ -150,6 +150,16 @@ const DISCRETIONARY_RE =
 export const BURN_SAMPLE_MONTHS = 3;
 
 /**
+ * Wants vs needs for one ledger expense — the same discretionary keywords the
+ * burn profile uses. A generic "Other" row is judged by its notes as well
+ * ("Other · Shopping" is a want).
+ */
+export function isDiscretionarySpend(category: string, notes?: string): boolean {
+  if (DISCRETIONARY_RE.test(category)) return true;
+  return category.trim().toLowerCase() === "other" && !!notes && DISCRETIONARY_RE.test(notes);
+}
+
+/**
  * Crisis burn defaults: fixed obligations from the blueprint, plus essential
  * and discretionary averages over the last BURN_SAMPLE_MONTHS full calendar
  * months of logged expenses (the current, partial month is skipped).

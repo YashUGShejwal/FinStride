@@ -26,13 +26,16 @@ import {
   ASSET_BUCKET_LABEL,
   ASSET_BUCKETS,
   bucketHoldings,
-  DEFAULT_DRIFT_THRESHOLD_PCT,
+  normalizeRebalanceSettings,
+  presetFor,
+  REBALANCE_PRESET_ORDER,
   REBALANCE_PRESETS,
   validateWeights,
   type AssetBucket,
   type BucketRow,
+  type RebalanceMode,
   type RebalancePreset,
-  type TargetWeights,
+  type RebalanceSettings,
 } from "@/lib/rebalanceEngine";
 import { REBALANCE_SETTINGS_KEY, useLocalSetting } from "@/lib/localSettings";
 import { getSnapshotTargets, useStore } from "@/lib/store";
@@ -46,18 +49,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-type RebalanceMode = "sip" | "full";
-
-type RebalanceSettings = {
-  preset: RebalancePreset | "custom";
-  weights: TargetWeights;
-  driftThresholdPct: number;
-  mode: RebalanceMode;
-};
-
-const DEFAULT_PRESET: RebalancePreset = "balanced";
 const THRESHOLD_CHOICES = [3, 5, 10] as const;
-const PRESET_ORDER: readonly RebalancePreset[] = ["growth", "balanced", "conservative"];
+const PRESET_ORDER = REBALANCE_PRESET_ORDER;
 
 const BUCKET_COLOR: Record<AssetBucket, string> = {
   equity: "#6366F1",
@@ -73,40 +66,6 @@ const MODE_OPTIONS: { value: RebalanceMode; label: string }[] = [
 
 const pct = (n: number) => `${n.toFixed(1)}%`;
 const signedPct = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n).toFixed(1)}%`;
-
-function normalizeSettings(raw: unknown): RebalanceSettings {
-  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  const fallback = REBALANCE_PRESETS[DEFAULT_PRESET].weights;
-  const rw =
-    r.weights && typeof r.weights === "object" ? (r.weights as Record<string, unknown>) : null;
-  const weights = { ...fallback };
-  if (rw) {
-    for (const b of ASSET_BUCKETS) {
-      const v = rw[b];
-      weights[b] =
-        typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100 ? v : fallback[b];
-    }
-  }
-  const t = r.driftThresholdPct;
-  return {
-    preset: presetFor(weights),
-    weights,
-    driftThresholdPct:
-      typeof t === "number" && Number.isFinite(t) && t > 0 && t <= 50
-        ? t
-        : DEFAULT_DRIFT_THRESHOLD_PCT,
-    mode: r.mode === "full" ? "full" : "sip",
-  };
-}
-
-/** The preset these weights spell out, if any — typing 45/35/10/10 lights up "Growth". */
-function presetFor(weights: TargetWeights): RebalanceSettings["preset"] {
-  return (
-    PRESET_ORDER.find((p) =>
-      ASSET_BUCKETS.every((b) => REBALANCE_PRESETS[p].weights[b] === weights[b]),
-    ) ?? "custom"
-  );
-}
 
 /** "" → 0; "12.5" → 12.5; anything else → NaN (the input reverts). */
 function parsePct(text: string): number {
@@ -124,7 +83,10 @@ export default function PortfolioRebalancerPanel() {
   const { brokerPartitions, accountModes, latestSnapshotValues, isSandboxMode } = useStore();
   const fin = useFinancialSnapshot();
   const nav = useNavigate();
-  const [settings, setSettings] = useLocalSetting(REBALANCE_SETTINGS_KEY, normalizeSettings);
+  const [settings, setSettings] = useLocalSetting(
+    REBALANCE_SETTINGS_KEY,
+    normalizeRebalanceSettings,
+  );
   const [weightDrafts, setWeightDrafts] = useState<Partial<Record<AssetBucket, string>>>({});
   const [contribDraft, setContribDraft] = useState<string | null>(null);
   const [showMapping, setShowMapping] = useState(false);
